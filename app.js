@@ -2228,8 +2228,48 @@
     let streamError = '';
     let usage = null;
     let shouldAutoContinue = false;
+    let billedThisRound = false;
     const initialContent = assistantMsg.content;
     const initialReasoning = assistantMsg.reasoning;
+
+    function finalizeRoundBilling() {
+      if (billedThisRound) return;
+      const addedContent = assistantMsg.content.slice(initialContent.length);
+      const addedReasoning = assistantMsg.reasoning.slice(initialReasoning.length);
+      if (!usage && !addedContent && !addedReasoning) return;
+      billedThisRound = true;
+
+      const elapsedMs = performance.now() - startedAt;
+      const costInfo = computeRequestCostVnd(
+        assistantMsg.model,
+        usage,
+        apiMessages,
+        addedContent,
+        addedReasoning
+      );
+      const roundCost = costInfo?.cost || 0;
+      const roundTokens = usage?.total_tokens || costInfo?.totalTokens || 0;
+      recordRequestSpend(roundCost);
+
+      // Accumulate across initial + all auto-continue / manual-continue rounds
+      assistantMsg._cumElapsedMs = (Number(assistantMsg._cumElapsedMs) || 0) + elapsedMs;
+      assistantMsg._cumTokens = (Number(assistantMsg._cumTokens) || 0) + roundTokens;
+      assistantMsg._cumCost = (Number(assistantMsg._cumCost) || 0) + roundCost;
+      assistantMsg._cumEstimated = Boolean(assistantMsg._cumEstimated || costInfo?.estimated || !costInfo);
+      assistantMsg._cumRounds = (Number(assistantMsg._cumRounds) || 0) + 1;
+
+      const statParts = [`${(assistantMsg._cumElapsedMs / 1000).toFixed(1)}s`];
+      if (assistantMsg._cumTokens > 0) statParts.push(`${assistantMsg._cumTokens} tok`);
+      if (assistantMsg._cumCost > 0) {
+        const prefix = assistantMsg._cumEstimated ? '~' : '';
+        statParts.push(`${prefix}${formatVnd(assistantMsg._cumCost, { showDecimals: true })}`);
+      }
+      if (assistantMsg._cumRounds > 1) {
+        statParts.push(`${assistantMsg._cumRounds} lượt`);
+      }
+      assistantMsg.stats = statParts.join(' · ');
+      return { addedContent, addedReasoning, costInfo };
+    }
 
     function processSseLine(rawLine) {
       const line = rawLine.trim();
@@ -2374,29 +2414,8 @@
         assistantMsg.cutoffNote = '';
       }
 
-      const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
-      const addedContent = assistantMsg.content.slice(initialContent.length);
-      const addedReasoning = assistantMsg.reasoning.slice(initialReasoning.length);
-      const costInfo = computeRequestCostVnd(
-        assistantMsg.model,
-        usage,
-        apiMessages,
-        addedContent,
-        addedReasoning
-      );
-      recordRequestSpend(costInfo?.cost || 0);
-
-      const statParts = [`${elapsedSec}s`];
-      const tokCount = usage?.total_tokens || costInfo?.totalTokens;
-      if (tokCount) statParts.push(`${tokCount} tok`);
-      if (costInfo && costInfo.cost > 0) {
-        const prefix = costInfo.estimated ? '~' : '';
-        statParts.push(`${prefix}${formatVnd(costInfo.cost, { showDecimals: true })}`);
-      }
-      if (autoContinueCount > 0) {
-        statParts.push(`tự nối #${autoContinueCount}`);
-      }
-      assistantMsg.stats = statParts.join(' · ');
+      const billingRes = finalizeRoundBilling();
+      const addedContent = billingRes?.addedContent ?? assistantMsg.content.slice(initialContent.length);
 
       // Auto-continue when hitting token limit if enabled and safe to continue
       const maxAuto = Math.max(1, Math.min(20, Number(settings.maxAutoContinues) || 6));
@@ -2410,6 +2429,8 @@
         shouldAutoContinue = true;
       }
     } catch (err) {
+      // Still bill/deduct tokens already received before an abort or network cutoff
+      finalizeRoundBilling();
       if (err.name === 'AbortError') {
         if (!assistantMsg.content && !assistantMsg.reasoning) {
           assistantMsg.error = 'Đã dừng tạo phản hồi.';
@@ -3125,8 +3146,8 @@
     unlockAppUI();
   }
   registerSW();
-  // Silently refresh model pricing catalog in background if cache is small
-  if (modelsList.length <= FALLBACK_MODELS.length) {
+  // Silently refresh model pricing catalog in background if cache is small or missing current model
+  if (modelsList.length <= FALLBACK_MODELS.length || !findModelPricing(settings.model)) {
     fetchModels(false);
   }
 })();
