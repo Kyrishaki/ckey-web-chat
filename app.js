@@ -150,12 +150,19 @@
     security.autoLockDisabledV6 = true;
     saveJSON(STORAGE_KEYS.security, security);
   }
-  // One-time migration: connect existing browsers to the deployed Cloudflare Worker backend
-  if (!security.syncUrlDefaultedV7) {
-    if (!security.syncBackendUrl) {
-      security.syncBackendUrl = DEFAULT_SYNC_BACKEND;
-    }
+  // Always connect to the deployed Cloudflare Worker backend when URL is empty
+  if (!security.syncBackendUrl || !String(security.syncBackendUrl).trim()) {
+    security.syncBackendUrl = DEFAULT_SYNC_BACKEND;
     security.syncUrlDefaultedV7 = true;
+    saveJSON(STORAGE_KEYS.security, security);
+  }
+  // One-time migration v11: clear stale local-only test lock counters when switching to Worker auth
+  if (!security.syncEnforcedV11) {
+    security.syncBackendUrl = DEFAULT_SYNC_BACKEND;
+    security.failCount = 0;
+    security.lockUntil = 0;
+    security.autoLockMinutes = 0;
+    security.syncEnforcedV11 = true;
     saveJSON(STORAGE_KEYS.security, security);
   }
   // Mirror Worker balance endpoint as default proxyUrl when unset
