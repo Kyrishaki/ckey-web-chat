@@ -63,6 +63,8 @@
     temperature: 0.7,
     maxTokens: 0,
     noTokenLimitMigratedV5: true,
+    autoContinue: true,
+    maxAutoContinues: 6,
     stream: true,
     showReasoning: true,
     enterToSend: true,
@@ -163,6 +165,8 @@
   let pendingImages = [];
   let isStreaming = false;
   let abortController = null;
+  let userAborted = false;
+  let autoContinueTimerId = null;
   let toastTimer = null;
   let lastStreamRenderAt = 0;
 
@@ -215,6 +219,8 @@
     maxTokensInput: $('maxTokensInput'),
     streamToggle: $('streamToggle'),
     reasoningToggle: $('reasoningToggle'),
+    autoContinueToggle: $('autoContinueToggle'),
+    maxAutoContinuesInput: $('maxAutoContinuesInput'),
     enterToSendToggle: $('enterToSendToggle'),
     exportDataBtn: $('exportDataBtn'),
     importDataBtn: $('importDataBtn'),
@@ -1846,6 +1852,11 @@
   }
 
   function stopStreaming() {
+    userAborted = true;
+    if (autoContinueTimerId) {
+      clearTimeout(autoContinueTimerId);
+      autoContinueTimerId = null;
+    }
     if (abortController) {
       abortController.abort();
       abortController = null;
@@ -1928,11 +1939,13 @@
     if (!chat) return;
     const target = chat.messages[index];
     if (!target || target.role !== 'assistant') return;
-    await runCompletion(chat, target);
+    userAborted = false;
+    await runCompletion(chat, target, 0);
   }
 
-  async function runCompletion(chat, appendToMsg = null) {
+  async function runCompletion(chat, appendToMsg = null, autoContinueCount = 0) {
     const isContinue = Boolean(appendToMsg);
+    if (!isContinue) userAborted = false;
     const apiMessages = buildApiMessages(chat);
     if (isContinue) {
       const tail = String(appendToMsg.content || '').slice(-120);
@@ -1980,6 +1993,7 @@
     let sawDone = false;
     let streamError = '';
     let usage = null;
+    let shouldAutoContinue = false;
     const initialContent = assistantMsg.content;
     const initialReasoning = assistantMsg.reasoning;
 
@@ -2145,7 +2159,22 @@
         const prefix = costInfo.estimated ? '~' : '';
         statParts.push(`${prefix}${formatVnd(costInfo.cost, { showDecimals: true })}`);
       }
+      if (autoContinueCount > 0) {
+        statParts.push(`tự nối #${autoContinueCount}`);
+      }
       assistantMsg.stats = statParts.join(' · ');
+
+      // Auto-continue when hitting token limit if enabled and safe to continue
+      const maxAuto = Math.max(1, Math.min(20, Number(settings.maxAutoContinues) || 6));
+      if (
+        settings.autoContinue &&
+        !userAborted &&
+        finishReason === 'length' &&
+        autoContinueCount < maxAuto &&
+        addedContent.trim().length > 0
+      ) {
+        shouldAutoContinue = true;
+      }
     } catch (err) {
       if (err.name === 'AbortError') {
         if (!assistantMsg.content && !assistantMsg.reasoning) {
@@ -2165,6 +2194,28 @@
         }
       }
     } finally {
+      if (shouldAutoContinue && !userAborted) {
+        const nextRound = autoContinueCount + 1;
+        const maxAuto = Math.max(1, Math.min(20, Number(settings.maxAutoContinues) || 6));
+        assistantMsg.pending = true;
+        assistantMsg.cutoffNote = '';
+        saveJSON(STORAGE_KEYS.chats, chats);
+        updateAssistantNode(assistantMsg);
+        showToast(`Chạm giới hạn token — đang tự động viết tiếp (${nextRound}/${maxAuto})...`);
+        abortController = null;
+        autoContinueTimerId = setTimeout(() => {
+          autoContinueTimerId = null;
+          if (!userAborted) {
+            runCompletion(chat, assistantMsg, nextRound);
+          } else {
+            assistantMsg.pending = false;
+            setStreamingUI(false);
+            updateAssistantNode(assistantMsg);
+          }
+        }, 450);
+        return;
+      }
+
       assistantMsg.pending = false;
       chat.updatedAt = Date.now();
       saveJSON(STORAGE_KEYS.chats, chats);
@@ -2373,6 +2424,8 @@
     el.maxTokensInput.value = String(settings.maxTokens);
     el.streamToggle.checked = Boolean(settings.stream);
     el.reasoningToggle.checked = Boolean(settings.showReasoning);
+    el.autoContinueToggle.checked = settings.autoContinue !== false;
+    el.maxAutoContinuesInput.value = String(settings.maxAutoContinues ?? 6);
     el.enterToSendToggle.checked = Boolean(settings.enterToSend);
     el.connTestResult.textContent = '';
     el.connTestResult.className = 'conn-result';
@@ -2390,6 +2443,8 @@
       : Math.max(0, Number(el.maxTokensInput.value) || 0);
     settings.stream = el.streamToggle.checked;
     settings.showReasoning = el.reasoningToggle.checked;
+    settings.autoContinue = el.autoContinueToggle.checked;
+    settings.maxAutoContinues = Math.max(1, Math.min(20, Number(el.maxAutoContinuesInput.value) || 6));
     settings.enterToSend = el.enterToSendToggle.checked;
 
     saveJSON(STORAGE_KEYS.settings, settings);
@@ -2778,7 +2833,9 @@
   // Register Service Worker (PWA)
   function registerSW() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker.register('./sw.js').then((reg) => {
+        reg.update().catch(() => {});
+      }).catch(() => {});
     }
   }
 

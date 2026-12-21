@@ -290,6 +290,16 @@
             <input type="checkbox" id="reasoningToggle" checked />
           </label>
           <label class="toggle-item">
+            <span>Tự động viết tiếp khi chạm giới hạn token (Auto-Continue)</span>
+            <input type="checkbox" id="autoContinueToggle" checked />
+          </label>
+          <div class="field" id="maxAutoContinuesField">
+            <div class="label-row">
+              <label for="maxAutoContinuesInput">Số lần tự viết tiếp tối đa (chống lặp vô hạn)</label>
+            </div>
+            <input type="number" id="maxAutoContinuesInput" min="1" max="20" step="1" value="6" />
+          </div>
+          <label class="toggle-item">
             <span>Gửi bằng phím Enter trên máy tính</span>
             <input type="checkbox" id="enterToSendToggle" checked />
           </label>
