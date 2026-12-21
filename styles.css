@@ -1116,6 +1116,73 @@ html[data-theme="light"] .icon-sun { display: none; }
   color: var(--text);
 }
 
+/* Character Name & Dialogue Highlights */
+.char-hl {
+  font-weight: 700;
+  padding: 0 3px;
+  border-radius: 4px;
+  color: var(--char-color, #38bdf8);
+  background: color-mix(in srgb, var(--char-color, #38bdf8) 14%, transparent);
+}
+html[data-theme="light"] .char-hl {
+  background: color-mix(in srgb, var(--char-color, #0284c7) 16%, transparent);
+}
+.dialogue-hl {
+  color: #fde68a;
+}
+html[data-theme="light"] .dialogue-hl {
+  color: #b45309;
+}
+
+.color-picker-btn {
+  width: 40px;
+  height: 38px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.char-tags-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 6px;
+}
+.char-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px 4px 10px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tag-c, #38bdf8) 45%, transparent);
+  background: color-mix(in srgb, var(--tag-c, #38bdf8) 14%, transparent);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--tag-c, var(--text));
+}
+.char-tag-color {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--tag-c, #38bdf8);
+  flex-shrink: 0;
+}
+.char-tag-remove {
+  border: none;
+  background: transparent;
+  color: inherit;
+  opacity: 0.75;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.char-tag-remove:hover {
+  opacity: 1;
+}
+
 /* Reasoning Accordion */
 .reasoning-box {
   margin-bottom: 10px;

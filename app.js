@@ -65,6 +65,8 @@
     noTokenLimitMigratedV5: true,
     autoContinue: true,
     maxAutoContinues: 6,
+    characterHighlights: [],
+    highlightDialogue: false,
     stream: true,
     showReasoning: true,
     enterToSend: true,
@@ -116,6 +118,11 @@
       title: 'Dịch thuật tự nhiên',
       prompt: 'Dịch câu sau sang tiếng Việt tự nhiên: "Keep it simple, ship early, and iterate based on real feedback."',
     },
+  ];
+
+  const CHAR_PALETTE = [
+    '#f472b6', '#38bdf8', '#34d399', '#fbbf24',
+    '#c084fc', '#fb923c', '#2dd4bf', '#f87171',
   ];
 
   // App state
@@ -221,6 +228,11 @@
     reasoningToggle: $('reasoningToggle'),
     autoContinueToggle: $('autoContinueToggle'),
     maxAutoContinuesInput: $('maxAutoContinuesInput'),
+    charNameInput: $('charNameInput'),
+    charColorInput: $('charColorInput'),
+    addCharBtn: $('addCharBtn'),
+    charTagsList: $('charTagsList'),
+    highlightDialogueToggle: $('highlightDialogueToggle'),
     enterToSendToggle: $('enterToSendToggle'),
     exportDataBtn: $('exportDataBtn'),
     importDataBtn: $('importDataBtn'),
@@ -1613,6 +1625,158 @@
     return { content: content.trimStart(), reasoning };
   }
 
+  // Safe DOM text-node highlighter for Character Names & Dialogue
+  function escapeRegExp(str) {
+    return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function applyCharacterHighlights(container) {
+    if (!container) return;
+    const list = Array.isArray(settings.characterHighlights)
+      ? settings.characterHighlights.filter((c) => c && c.name && c.name.trim())
+      : [];
+    const hlDialogue = Boolean(settings.highlightDialogue);
+    if (list.length === 0 && !hlDialogue) return;
+
+    // Map lowercase name -> color, match longest names first
+    const colorMap = new Map();
+    const sortedNames = list
+      .map((c) => {
+        const clean = c.name.trim();
+        colorMap.set(clean.toLowerCase(), c.color || '#38bdf8');
+        return clean;
+      })
+      .sort((a, b) => b.length - a.length);
+
+    let charRegex = null;
+    if (sortedNames.length > 0) {
+      const pattern = sortedNames.map(escapeRegExp).join('|');
+      try {
+        charRegex = new RegExp(`(?<![\\p{L}\\p{N}_])(${pattern})(?![\\p{L}\\p{N}_])`, 'giu');
+      } catch {
+        charRegex = new RegExp(`(${pattern})`, 'gi');
+      }
+    }
+
+    const dialogueRegex = hlDialogue ? /("[^"\n]+"|“[^”\n]+”)/g : null;
+
+    function highlightCharsInto(frag, text) {
+      if (!charRegex) {
+        frag.appendChild(document.createTextNode(text));
+        return;
+      }
+      charRegex.lastIndex = 0;
+      let last = 0;
+      let m;
+      while ((m = charRegex.exec(text)) !== null) {
+        if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+        const span = document.createElement('span');
+        span.className = 'char-hl';
+        const clr = colorMap.get(m[0].toLowerCase()) || '#38bdf8';
+        span.style.setProperty('--char-color', clr);
+        span.textContent = m[0];
+        frag.appendChild(span);
+        last = charRegex.lastIndex;
+        if (m[0].length === 0) break;
+      }
+      if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+    }
+
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (p.closest('pre, code, a, button, .char-hl, .dialogue-hl')) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return node.nodeValue && node.nodeValue.trim()
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_REJECT;
+      },
+    });
+
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+
+    for (const node of nodes) {
+      const text = node.nodeValue;
+      const hasChar = charRegex ? ((charRegex.lastIndex = 0), charRegex.test(text)) : false;
+      const hasDlg = dialogueRegex ? ((dialogueRegex.lastIndex = 0), dialogueRegex.test(text)) : false;
+      if (!hasChar && !hasDlg) continue;
+
+      const frag = document.createDocumentFragment();
+      if (dialogueRegex && hasDlg) {
+        dialogueRegex.lastIndex = 0;
+        let last = 0;
+        let m;
+        while ((m = dialogueRegex.exec(text)) !== null) {
+          if (m.index > last) highlightCharsInto(frag, text.slice(last, m.index));
+          const dSpan = document.createElement('span');
+          dSpan.className = 'dialogue-hl';
+          highlightCharsInto(dSpan, m[0]);
+          frag.appendChild(dSpan);
+          last = dialogueRegex.lastIndex;
+        }
+        if (last < text.length) highlightCharsInto(frag, text.slice(last));
+      } else {
+        highlightCharsInto(frag, text);
+      }
+      node.parentNode.replaceChild(frag, node);
+    }
+  }
+
+  let draftCharacterHighlights = [];
+
+  function renderCharTagsEditor() {
+    if (!el.charTagsList) return;
+    el.charTagsList.innerHTML = '';
+    if (draftCharacterHighlights.length === 0) {
+      const hint = document.createElement('small');
+      hint.className = 'field-hint';
+      hint.textContent = 'Chưa thêm nhân vật nào.';
+      el.charTagsList.appendChild(hint);
+      return;
+    }
+    draftCharacterHighlights.forEach((item, idx) => {
+      const tag = document.createElement('span');
+      tag.className = 'char-tag';
+      tag.style.setProperty('--tag-c', item.color || '#38bdf8');
+      tag.innerHTML = `<span class="char-tag-color"></span><span>${escapeHtml(item.name)}</span>`;
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'char-tag-remove';
+      rm.textContent = '×';
+      rm.title = 'Xóa';
+      rm.addEventListener('click', () => {
+        draftCharacterHighlights.splice(idx, 1);
+        renderCharTagsEditor();
+      });
+      tag.appendChild(rm);
+      el.charTagsList.appendChild(tag);
+    });
+  }
+
+  function addCharactersFromInput() {
+    const raw = (el.charNameInput.value || '').trim();
+    if (!raw) return;
+    const names = raw.split(',').map((s) => s.trim()).filter(Boolean);
+    const pickedColor = el.charColorInput.value || CHAR_PALETTE[0];
+    names.forEach((name, i) => {
+      const existsIdx = draftCharacterHighlights.findIndex((c) => c.name.toLowerCase() === name.toLowerCase());
+      const clr = names.length === 1
+        ? pickedColor
+        : CHAR_PALETTE[(draftCharacterHighlights.length + i) % CHAR_PALETTE.length];
+      if (existsIdx !== -1) {
+        draftCharacterHighlights[existsIdx].color = clr;
+      } else {
+        draftCharacterHighlights.push({ name, color: clr });
+      }
+    });
+    el.charNameInput.value = '';
+    el.charColorInput.value = CHAR_PALETTE[draftCharacterHighlights.length % CHAR_PALETTE.length];
+    renderCharTagsEditor();
+  }
+
   // Rendering Messages
   function renderMessages(scrollToBottom = false) {
     const chat = getActiveChat();
@@ -1729,6 +1893,7 @@
       const md = document.createElement('div');
       md.className = 'md';
       md.innerHTML = renderMarkdown(content);
+      applyCharacterHighlights(md);
       body.appendChild(md);
     }
 
@@ -2426,6 +2591,13 @@
     el.reasoningToggle.checked = Boolean(settings.showReasoning);
     el.autoContinueToggle.checked = settings.autoContinue !== false;
     el.maxAutoContinuesInput.value = String(settings.maxAutoContinues ?? 6);
+    draftCharacterHighlights = Array.isArray(settings.characterHighlights)
+      ? settings.characterHighlights.map((c) => ({ ...c }))
+      : [];
+    el.highlightDialogueToggle.checked = Boolean(settings.highlightDialogue);
+    el.charNameInput.value = '';
+    el.charColorInput.value = CHAR_PALETTE[draftCharacterHighlights.length % CHAR_PALETTE.length];
+    renderCharTagsEditor();
     el.enterToSendToggle.checked = Boolean(settings.enterToSend);
     el.connTestResult.textContent = '';
     el.connTestResult.className = 'conn-result';
@@ -2445,6 +2617,10 @@
     settings.showReasoning = el.reasoningToggle.checked;
     settings.autoContinue = el.autoContinueToggle.checked;
     settings.maxAutoContinues = Math.max(1, Math.min(20, Number(el.maxAutoContinuesInput.value) || 6));
+    // If user typed a name and hit Save directly without clicking Thêm, add it too
+    if (el.charNameInput.value.trim()) addCharactersFromInput();
+    settings.characterHighlights = draftCharacterHighlights.slice();
+    settings.highlightDialogue = el.highlightDialogueToggle.checked;
     settings.enterToSend = el.enterToSendToggle.checked;
 
     saveJSON(STORAGE_KEYS.settings, settings);
@@ -2787,6 +2963,13 @@
       el.tempVal.textContent = el.tempRange.value;
     });
     el.saveSettingsBtn.addEventListener('click', saveSettingsFromModal);
+    el.addCharBtn.addEventListener('click', addCharactersFromInput);
+    el.charNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addCharactersFromInput();
+      }
+    });
 
     el.exportDataBtn.addEventListener('click', exportChats);
     el.importDataBtn.addEventListener('click', () => el.importFileInput.click());

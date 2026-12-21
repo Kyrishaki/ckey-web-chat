@@ -306,6 +306,23 @@
         </div>
 
         <div class="field divider-top">
+          <div class="label-row">
+            <label for="charNameInput">Tô màu tên nhân vật & lời thoại (đọc truyện dễ hơn)</label>
+          </div>
+          <div class="input-group">
+            <input type="text" id="charNameInput" placeholder="Tên nhân vật (vd: Lan, Minh, Kẻ Áo Đen)" autocomplete="off" />
+            <input type="color" id="charColorInput" class="color-picker-btn" value="#f472b6" title="Chọn màu nhân vật" />
+            <button class="btn btn-secondary btn-sm" id="addCharBtn" type="button">Thêm</button>
+          </div>
+          <div class="char-tags-list" id="charTagsList"></div>
+          <label class="toggle-item">
+            <span>Tô màu nhẹ lời thoại trong ngoặc kép (<code>"..."</code> / <code>“...”</code>)</span>
+            <input type="checkbox" id="highlightDialogueToggle" />
+          </label>
+          <small class="field-hint">Có thể nhập nhiều tên cách nhau bằng dấu phẩy (tự chia màu khác nhau). Danh sách này cũng tự đồng bộ giữa PC & Điện thoại.</small>
+        </div>
+
+        <div class="field divider-top">
           <label>Sao lưu & Đồng bộ dữ liệu (PC ⇄ Điện thoại)</label>
           <div class="inline-actions">
             <button class="btn btn-secondary btn-sm" id="exportDataBtn" type="button">Xuất file chat (.json)</button>
