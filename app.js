@@ -6,6 +6,21 @@
     chats: 'ckey_chat_conversations_v1',
     activeId: 'ckey_chat_active_id_v1',
     modelsCache: 'ckey_chat_models_cache_v1',
+    wallet: 'ckey_chat_wallet_v1',
+  };
+
+  const DEFAULT_WALLET = {
+    baseBalance: null, // VND set manually or synced from ckey.vn/api/profile
+    spentSinceBase: 0, // VND deducted since baseBalance was set
+    totalSpent: 0,     // Cumulative tracked VND spent
+    todayKey: '',      // YYYY-MM-DD
+    todaySpent: 0,
+    requestCount: 0,
+    lastSyncedAt: null,
+    mode: 'manual',    // 'manual' | 'synced'
+    proxyUrl: '',      // Optional self-hosted Cloudflare Worker URL
+    profileApiKey: '', // Optional CKEY Profile API Key
+    username: '',
   };
 
   const PROMPT_PRESETS = {
@@ -90,6 +105,7 @@
   let activeChatId = localStorage.getItem(STORAGE_KEYS.activeId) || '';
   let modelsList = loadJSON(STORAGE_KEYS.modelsCache, FALLBACK_MODELS);
   if (!Array.isArray(modelsList) || modelsList.length === 0) modelsList = FALLBACK_MODELS;
+  let wallet = { ...DEFAULT_WALLET, ...loadJSON(STORAGE_KEYS.wallet, {}) };
 
   let activeModelFilter = 'all';
   let pendingImages = [];
@@ -162,6 +178,29 @@
     useCustomModelBtn: $('useCustomModelBtn'),
     modelStatusText: $('modelStatusText'),
     modelList: $('modelList'),
+    // Balance modal
+    topBalanceBtn: $('topBalanceBtn'),
+    topBalanceText: $('topBalanceText'),
+    sidebarBalanceBtn: $('sidebarBalanceBtn'),
+    sidebarBalanceValue: $('sidebarBalanceValue'),
+    sidebarTodaySpent: $('sidebarTodaySpent'),
+    balanceModal: $('balanceModal'),
+    balModeLabel: $('balModeLabel'),
+    balSyncMeta: $('balSyncMeta'),
+    balHeroAmount: $('balHeroAmount'),
+    balTodaySpent: $('balTodaySpent'),
+    balTotalSpent: $('balTotalSpent'),
+    balRequestCount: $('balRequestCount'),
+    manualBalanceInput: $('manualBalanceInput'),
+    setBalanceBtn: $('setBalanceBtn'),
+    resetUsageStatsBtn: $('resetUsageStatsBtn'),
+    balModelName: $('balModelName'),
+    balPricingGrid: $('balPricingGrid'),
+    balanceProxyUrlInput: $('balanceProxyUrlInput'),
+    profileApiKeyInput: $('profileApiKeyInput'),
+    saveSyncConfigBtn: $('saveSyncConfigBtn'),
+    syncBalanceNowBtn: $('syncBalanceNowBtn'),
+    syncBalanceResult: $('syncBalanceResult'),
     // Toast
     toast: $('toast'),
   };
@@ -240,6 +279,281 @@
       : /gemini/i.test(modelName)
       ? 'GM'
       : 'AI';
+
+    updateBalanceUI();
+  }
+
+  // Wallet & CKEY VND Cost Tracking
+  function getTodayKey() {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function ensureWalletDay() {
+    const today = getTodayKey();
+    if (wallet.todayKey !== today) {
+      wallet.todayKey = today;
+      wallet.todaySpent = 0;
+    }
+  }
+
+  function getRemainingBalance() {
+    if (typeof wallet.baseBalance !== 'number' || Number.isNaN(wallet.baseBalance)) {
+      return null;
+    }
+    return wallet.baseBalance - (Number(wallet.spentSinceBase) || 0);
+  }
+
+  function formatVnd(amount, { showDecimals = false, compact = false } = {}) {
+    const num = Number(amount) || 0;
+    if (compact) {
+      const abs = Math.abs(num);
+      if (abs >= 1_000_000) return `${(num / 1_000_000).toFixed(1).replace(/\.0$/, '')}tr₫`;
+      if (abs >= 100_000) return `${Math.round(num / 1000)}k₫`;
+    }
+    const maxDec = showDecimals && Math.abs(num) > 0 && Math.abs(num) < 10 ? 2 : 0;
+    return `${num.toLocaleString('vi-VN', { minimumFractionDigits: 0, maximumFractionDigits: maxDec })} ₫`;
+  }
+
+  function findModelPricing(modelId) {
+    const match = modelsList.find((m) => m.id === modelId) || FALLBACK_MODELS.find((m) => m.id === modelId);
+    return match?.pricing || null;
+  }
+
+  function estimateTokensFromText(text) {
+    if (!text) return 0;
+    return Math.max(1, Math.ceil(String(text).length / 3.2));
+  }
+
+  function computeRequestCostVnd(modelId, usage, promptMessages, outputText, reasoningText) {
+    const pricing = findModelPricing(modelId);
+    if (!pricing) return null;
+
+    let promptTokens = 0;
+    let cachedTokens = 0;
+    let completionTokens = 0;
+    let estimated = false;
+
+    if (usage && (usage.prompt_tokens != null || usage.completion_tokens != null)) {
+      promptTokens = Number(usage.prompt_tokens) || 0;
+      cachedTokens =
+        Number(usage.prompt_tokens_details?.cached_tokens) ||
+        Number(usage.prompt_cache_hit_tokens) ||
+        0;
+      completionTokens = Number(usage.completion_tokens) || 0;
+    } else {
+      estimated = true;
+      const promptChars = (promptMessages || []).reduce((sum, m) => {
+        if (typeof m.content === 'string') return sum + m.content.length;
+        if (Array.isArray(m.content)) {
+          return sum + m.content.reduce((s, p) => s + (typeof p?.text === 'string' ? p.text.length : 0), 0);
+        }
+        return sum;
+      }, 0);
+      promptTokens = Math.max(1, Math.ceil(promptChars / 3.2));
+      completionTokens = estimateTokensFromText((outputText || '') + (reasoningText || ''));
+    }
+
+    const uncachedPrompt = Math.max(0, promptTokens - cachedTokens);
+    const hasTokenPricing = pricing.input != null || pricing.output != null;
+    let cost = 0;
+
+    if (hasTokenPricing) {
+      const inpPrice = Number(pricing.input || 0);
+      const cachePrice = Number(pricing.cache_read ?? inpPrice);
+      const outPrice = Number(pricing.output || 0);
+      cost =
+        (uncachedPrompt / 1_000_000) * inpPrice +
+        (cachedTokens / 1_000_000) * cachePrice +
+        (completionTokens / 1_000_000) * outPrice;
+      const minCharge = Number(pricing.min_charge_per_request || 0);
+      if (minCharge > 0) cost = Math.max(cost, minCharge);
+      else if (cost === 0 && pricing.per_request) cost = Number(pricing.per_request);
+    } else if (pricing.per_request) {
+      cost = Number(pricing.per_request);
+    } else {
+      return null;
+    }
+
+    return {
+      cost,
+      estimated,
+      totalTokens: promptTokens + completionTokens,
+      promptTokens,
+      completionTokens,
+      cachedTokens,
+      pricing,
+    };
+  }
+
+  function recordRequestSpend(costVnd) {
+    ensureWalletDay();
+    wallet.requestCount = (Number(wallet.requestCount) || 0) + 1;
+    if (costVnd != null && costVnd > 0) {
+      wallet.spentSinceBase = (Number(wallet.spentSinceBase) || 0) + costVnd;
+      wallet.totalSpent = (Number(wallet.totalSpent) || 0) + costVnd;
+      wallet.todaySpent = (Number(wallet.todaySpent) || 0) + costVnd;
+    }
+    saveJSON(STORAGE_KEYS.wallet, wallet);
+    updateBalanceUI();
+  }
+
+  function renderModelPricingCard() {
+    const modelId = settings.model || DEFAULT_SETTINGS.model;
+    el.balModelName.textContent = modelId;
+    const pricing = findModelPricing(modelId);
+    el.balPricingGrid.innerHTML = '';
+
+    if (!pricing) {
+      el.balPricingGrid.innerHTML = '<div class="field-hint">Chưa có bảng giá cho model này. Hãy mở danh sách model và bấm "Tải lại".</div>';
+      return;
+    }
+
+    const rows = [];
+    if (pricing.input != null) rows.push(['Input / 1M', formatVnd(pricing.input)]);
+    if (pricing.output != null) rows.push(['Output / 1M', formatVnd(pricing.output)]);
+    if (pricing.cache_read != null) rows.push(['Cache đọc / 1M', formatVnd(pricing.cache_read)]);
+    if (pricing.per_request != null) rows.push(['Phí / request', formatVnd(pricing.per_request, { showDecimals: true })]);
+    if (pricing.min_charge_per_request != null && pricing.min_charge_per_request !== pricing.per_request) {
+      rows.push(['Tối thiểu / req', formatVnd(pricing.min_charge_per_request, { showDecimals: true })]);
+    }
+    if (rows.length === 0) rows.push(['Đơn giá', 'Chưa rõ']);
+
+    for (const [label, val] of rows) {
+      const box = document.createElement('div');
+      box.className = 'pricing-item';
+      box.innerHTML = `<span>${escapeHtml(label)}</span><strong>${escapeHtml(val)}</strong>`;
+      el.balPricingGrid.appendChild(box);
+    }
+  }
+
+  function updateBalanceUI() {
+    ensureWalletDay();
+    const rem = getRemainingBalance();
+
+    // Remove state classes first
+    el.topBalanceBtn.classList.remove('unset', 'low', 'empty');
+    el.sidebarBalanceValue.classList.remove('unset', 'low', 'empty');
+    el.balHeroAmount.classList.remove('unset', 'low', 'empty');
+
+    if (rem === null) {
+      el.topBalanceText.textContent = 'Ví';
+      el.topBalanceBtn.classList.add('unset');
+      el.sidebarBalanceValue.textContent = 'Chưa đặt';
+      el.sidebarBalanceValue.classList.add('unset');
+      el.balHeroAmount.textContent = 'Chưa đặt số dư';
+      el.balHeroAmount.classList.add('unset');
+    } else {
+      const shortTxt = formatVnd(rem, { compact: true }).replace(/\s/g, '');
+      const fullTxt = formatVnd(rem);
+      el.topBalanceText.textContent = shortTxt;
+      el.sidebarBalanceValue.textContent = fullTxt;
+      el.balHeroAmount.textContent = fullTxt;
+
+      if (rem <= 0) {
+        el.topBalanceBtn.classList.add('empty');
+        el.sidebarBalanceValue.classList.add('empty');
+        el.balHeroAmount.classList.add('empty');
+      } else if (rem < 5000) {
+        el.topBalanceBtn.classList.add('low');
+        el.sidebarBalanceValue.classList.add('low');
+        el.balHeroAmount.classList.add('low');
+      }
+    }
+
+    const todayTxt = formatVnd(wallet.todaySpent, { showDecimals: true });
+    el.sidebarTodaySpent.textContent = `Hôm nay: ${todayTxt}`;
+    el.balTodaySpent.textContent = todayTxt;
+    el.balTotalSpent.textContent = formatVnd(wallet.totalSpent, { showDecimals: true });
+    el.balRequestCount.textContent = String(Number(wallet.requestCount) || 0);
+
+    if (wallet.mode === 'synced' && wallet.lastSyncedAt) {
+      el.balModeLabel.textContent = wallet.username
+        ? `Số dư CKEY · @${wallet.username}`
+        : 'Số dư CKEY (đã đồng bộ)';
+      el.balSyncMeta.textContent = `Đồng bộ ${formatRelativeTime(wallet.lastSyncedAt)}`;
+    } else if (rem !== null) {
+      el.balModeLabel.textContent = 'Số dư còn lại (ước tính theo giá CKEY)';
+      el.balSyncMeta.textContent = wallet.lastSyncedAt
+        ? `Cập nhật ${formatRelativeTime(wallet.lastSyncedAt)}`
+        : 'Nhập tay';
+    } else {
+      el.balModeLabel.textContent = 'Số dư còn lại (ước tính theo giá CKEY)';
+      el.balSyncMeta.textContent = 'Chưa đặt số dư';
+    }
+
+    renderModelPricingCard();
+  }
+
+  function openBalanceModal() {
+    el.manualBalanceInput.value =
+      typeof wallet.baseBalance === 'number' && !Number.isNaN(wallet.baseBalance)
+        ? String(Math.max(0, Math.round(getRemainingBalance() ?? wallet.baseBalance)))
+        : '';
+    el.balanceProxyUrlInput.value = wallet.proxyUrl || '';
+    el.profileApiKeyInput.value = wallet.profileApiKey || '';
+    el.syncBalanceResult.textContent = '';
+    el.syncBalanceResult.className = 'conn-result';
+    updateBalanceUI();
+    openModal('balanceModal');
+  }
+
+  async function syncBalanceFromProxy() {
+    const proxyUrl = (el.balanceProxyUrlInput.value || wallet.proxyUrl || '').trim().replace(/\/+$/, '');
+    const key = (el.profileApiKeyInput.value || wallet.profileApiKey || settings.apiKey || '').trim();
+
+    if (!proxyUrl) {
+      el.syncBalanceResult.textContent = 'Chưa nhập Proxy URL';
+      el.syncBalanceResult.className = 'conn-result err';
+      return;
+    }
+    if (!key) {
+      el.syncBalanceResult.textContent = 'Chưa có API Key';
+      el.syncBalanceResult.className = 'conn-result err';
+      return;
+    }
+
+    el.syncBalanceNowBtn.disabled = true;
+    el.syncBalanceResult.textContent = 'Đang đồng bộ...';
+    el.syncBalanceResult.className = 'conn-result';
+
+    try {
+      const res = await fetch(proxyUrl, {
+        method: 'GET',
+        headers: { 'X-CKEY-Key': key, Accept: 'application/json' },
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json.success === false) {
+        throw new Error(json.message || `HTTP ${res.status}`);
+      }
+      const profile = json?.data?.profile;
+      const rawBal = Number(profile?.balance_raw);
+      if (Number.isNaN(rawBal)) {
+        throw new Error('Phản hồi không có balance_raw');
+      }
+
+      wallet.proxyUrl = proxyUrl;
+      wallet.profileApiKey = el.profileApiKeyInput.value.trim();
+      wallet.baseBalance = rawBal;
+      wallet.spentSinceBase = 0;
+      wallet.mode = 'synced';
+      wallet.lastSyncedAt = Date.now();
+      wallet.username = profile?.username || '';
+      saveJSON(STORAGE_KEYS.wallet, wallet);
+      updateBalanceUI();
+      el.manualBalanceInput.value = String(Math.round(rawBal));
+      el.syncBalanceResult.textContent = `Đã đồng bộ: ${formatVnd(rawBal)}`;
+      el.syncBalanceResult.className = 'conn-result ok';
+      showToast(`Số dư CKEY: ${formatVnd(rawBal)}`);
+    } catch (err) {
+      el.syncBalanceResult.textContent = `Lỗi: ${err.message}`;
+      el.syncBalanceResult.className = 'conn-result err';
+    } finally {
+      el.syncBalanceNowBtn.disabled = false;
+    }
   }
 
   // Chat helpers
@@ -1010,8 +1324,22 @@
       }
 
       const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
+      const costInfo = computeRequestCostVnd(
+        assistantMsg.model,
+        usage,
+        apiMessages,
+        assistantMsg.content,
+        assistantMsg.reasoning
+      );
+      recordRequestSpend(costInfo?.cost || 0);
+
       const statParts = [`${elapsedSec}s`];
-      if (usage?.total_tokens) statParts.push(`${usage.total_tokens} tok`);
+      const tokCount = usage?.total_tokens || costInfo?.totalTokens;
+      if (tokCount) statParts.push(`${tokCount} tok`);
+      if (costInfo && costInfo.cost > 0) {
+        const prefix = costInfo.estimated ? '~' : '';
+        statParts.push(`${prefix}${formatVnd(costInfo.cost, { showDecimals: true })}`);
+      }
       assistantMsg.stats = statParts.join(' · ');
     } catch (err) {
       if (err.name === 'AbortError') {
@@ -1126,6 +1454,7 @@
       });
       // Cache lightly (avoid blowing localStorage quota with huge lists)
       saveJSON(STORAGE_KEYS.modelsCache, modelsList.slice(0, 120));
+      renderModelPricingCard();
       el.modelStatusText.textContent = `Đã tải ${modelsList.length} model từ ${new URL(baseUrl).host}`;
       if (force) showToast(`Đã tải ${modelsList.length} model`);
     } catch (err) {
@@ -1358,6 +1687,8 @@
 
     el.openSettingsBtn.addEventListener('click', () => { closeSidebarMobile(); openSettingsModal(); });
     el.topSettingsBtn.addEventListener('click', openSettingsModal);
+    el.topBalanceBtn.addEventListener('click', openBalanceModal);
+    el.sidebarBalanceBtn.addEventListener('click', () => { closeSidebarMobile(); openBalanceModal(); });
     el.apiStatusPill.addEventListener('click', () => { closeSidebarMobile(); openSettingsModal(); });
     el.bannerSetupBtn.addEventListener('click', openSettingsModal);
     el.quickPromptBtn.addEventListener('click', () => {
@@ -1433,9 +1764,51 @@
       if (e.key === 'Escape') {
         closeModal('settingsModal');
         closeModal('modelModal');
+        closeModal('balanceModal');
         closeSidebarMobile();
       }
     });
+
+    // Resize cleanup (avoid stale mobile drawer when rotating/resizing)
+    window.addEventListener('resize', () => {
+      if (!isMobileViewport()) {
+        el.appShell.classList.remove('sidebar-open');
+      }
+    });
+
+    // Balance modal controls
+    el.setBalanceBtn.addEventListener('click', () => {
+      const raw = Number(el.manualBalanceInput.value);
+      if (Number.isNaN(raw) || raw < 0) {
+        showToast('Vui lòng nhập số dư hợp lệ (>= 0)');
+        return;
+      }
+      wallet.baseBalance = raw;
+      wallet.spentSinceBase = 0;
+      wallet.mode = 'manual';
+      wallet.lastSyncedAt = Date.now();
+      saveJSON(STORAGE_KEYS.wallet, wallet);
+      updateBalanceUI();
+      showToast(`Đã cập nhật số dư: ${formatVnd(raw)}`);
+    });
+    el.resetUsageStatsBtn.addEventListener('click', () => {
+      if (!window.confirm('Reset bộ đếm chi phí hôm nay, tổng đã tiêu và số request?')) return;
+      wallet.todaySpent = 0;
+      wallet.totalSpent = 0;
+      wallet.spentSinceBase = 0;
+      wallet.requestCount = 0;
+      saveJSON(STORAGE_KEYS.wallet, wallet);
+      updateBalanceUI();
+      showToast('Đã reset thống kê chi phí');
+    });
+    el.saveSyncConfigBtn.addEventListener('click', () => {
+      wallet.proxyUrl = el.balanceProxyUrlInput.value.trim().replace(/\/+$/, '');
+      wallet.profileApiKey = el.profileApiKeyInput.value.trim();
+      saveJSON(STORAGE_KEYS.wallet, wallet);
+      el.syncBalanceResult.textContent = 'Đã lưu cấu hình đồng bộ';
+      el.syncBalanceResult.className = 'conn-result ok';
+    });
+    el.syncBalanceNowBtn.addEventListener('click', syncBalanceFromProxy);
 
     // Settings controls
     document.querySelectorAll('[data-baseurl]').forEach((btn) => {
@@ -1520,4 +1893,8 @@
   renderMessages(true);
   bindEvents();
   registerSW();
+  // Silently refresh model pricing catalog in background if cache is small
+  if (modelsList.length <= FALLBACK_MODELS.length) {
+    fetchModels(false);
+  }
 })();

@@ -50,6 +50,13 @@
       <div class="chat-list" id="chatList" role="list"></div>
 
       <div class="sidebar-footer">
+        <button class="sidebar-balance-card" id="sidebarBalanceBtn" type="button" title="Xem số dư & chi phí CKEY">
+          <div class="sb-bal-left">
+            <span class="sb-bal-label">Số dư CKEY (ước tính)</span>
+            <strong class="sb-bal-value" id="sidebarBalanceValue">Chưa đặt</strong>
+          </div>
+          <span class="sb-bal-spent" id="sidebarTodaySpent">Hôm nay: 0 ₫</span>
+        </button>
         <div class="api-status-pill" id="apiStatusPill" role="button" tabindex="0" title="Nhấn để cấu hình API Key">
           <span class="status-dot" id="apiStatusDot"></span>
           <span class="status-text" id="apiStatusText">Chưa nhập API Key</span>
@@ -82,6 +89,10 @@
           </button>
         </div>
         <div class="topbar-right">
+          <button class="balance-pill" id="topBalanceBtn" type="button" title="Số dư & chi phí CKEY">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
+            <span id="topBalanceText">Ví</span>
+          </button>
           <button class="icon-btn" id="topNewChatBtn" type="button" title="Đoạn chat mới" aria-label="Đoạn chat mới">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
           </button>
@@ -283,6 +294,85 @@
 
         <div class="model-status" id="modelStatusText">Đang sẵn sàng</div>
         <div class="model-list" id="modelList" role="listbox"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Balance & Cost Tracker Modal -->
+  <div class="modal-overlay" id="balanceModal" hidden aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="balanceModalTitle">
+      <div class="modal-header">
+        <h2 id="balanceModalTitle">Số dư & Chi phí CKEY</h2>
+        <button class="icon-btn" data-close-modal="balanceModal" type="button" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="balance-hero">
+          <div class="balance-hero-top">
+            <span class="balance-hero-label" id="balModeLabel">Số dư còn lại (ước tính theo giá CKEY)</span>
+            <span class="balance-sync-meta" id="balSyncMeta">Chưa đồng bộ</span>
+          </div>
+          <div class="balance-hero-amount" id="balHeroAmount">Chưa đặt</div>
+          <div class="balance-stats-grid">
+            <div class="bal-stat-box">
+              <span>Hôm nay</span>
+              <strong id="balTodaySpent">0 ₫</strong>
+            </div>
+            <div class="bal-stat-box">
+              <span>Tổng đã tiêu</span>
+              <strong id="balTotalSpent">0 ₫</strong>
+            </div>
+            <div class="bal-stat-box">
+              <span>Số request</span>
+              <strong id="balRequestCount">0</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="manualBalanceInput">Cập nhật số dư thực tế trên CKEY (VND)</label>
+          <div class="input-group">
+            <input type="number" id="manualBalanceInput" min="0" step="100" placeholder="Ví dụ: 50000" />
+            <button class="btn btn-primary btn-sm" id="setBalanceBtn" type="button">Đặt số dư</button>
+          </div>
+          <div class="inline-actions">
+            <a class="btn btn-secondary btn-sm" href="https://ckey.vn/profile" target="_blank" rel="noopener noreferrer">Mở CKEY Profile</a>
+            <button class="btn btn-danger-ghost btn-sm" id="resetUsageStatsBtn" type="button">Reset thống kê</button>
+          </div>
+          <small class="field-hint">Sau khi đặt số dư, mỗi lần chat ứng dụng sẽ tự động trừ tiền dựa trên số token thực tế API trả về nhân với đơn giá VND từ <code>/v1/models</code>.</small>
+        </div>
+
+        <div class="pricing-card">
+          <div class="pricing-card-title">
+            <span>Đơn giá model đang chọn</span>
+            <code id="balModelName">deepseek-v4-1-flash-1017-uncensored</code>
+          </div>
+          <div class="pricing-grid" id="balPricingGrid"></div>
+        </div>
+
+        <details class="advanced-sync-box" id="advancedSyncBox">
+          <summary>Đồng bộ trực tiếp từ API CKEY (tùy chọn nâng cao)</summary>
+          <div class="advanced-sync-body">
+            <small class="field-hint">API <code>ckey.vn/api/profile</code> hiện không bật CORS nên trình duyệt không gọi thẳng được từ GitHub Pages. Để đồng bộ tự động số dư thật mà <strong>không lộ API key</strong> cho bên thứ ba, bạn có thể dán URL Cloudflare Worker cá nhân (xem file <code>worker-balance-proxy.js</code> trong repo).</small>
+            <div class="field">
+              <label for="balanceProxyUrlInput">Balance Proxy URL (Worker của bạn)</label>
+              <input type="url" id="balanceProxyUrlInput" placeholder="https://ckey-balance.yourname.workers.dev" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="field">
+              <label for="profileApiKeyInput">CKEY Profile API Key (lấy ở trang Profile)</label>
+              <input type="password" id="profileApiKeyInput" placeholder="Để trống nếu dùng cùng API Key chat" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="inline-actions">
+              <button class="btn btn-secondary btn-sm" id="saveSyncConfigBtn" type="button">Lưu cấu hình</button>
+              <button class="btn btn-primary btn-sm" id="syncBalanceNowBtn" type="button">Đồng bộ ngay</button>
+              <span class="conn-result" id="syncBalanceResult"></span>
+            </div>
+          </div>
+        </details>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-close-modal="balanceModal" type="button">Đóng</button>
       </div>
     </div>
   </div>
