@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ckey-chat-v9';
+const CACHE_NAME = 'ckey-chat-v10';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -32,9 +32,9 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Network-first so updates from GitHub Pages show up right away
+  // Always bypass browser HTTP cache when online so updates arrive immediately
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((res) => {
         if (res && res.status === 200 && res.type === 'basic') {
           const clone = res.clone();

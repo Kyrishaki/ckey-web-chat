@@ -18,12 +18,12 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <!-- Fullscreen Password Lock Gate -->
-  <div class="lock-overlay" id="lockOverlay" hidden aria-hidden="true">
+  <!-- Fullscreen Password Lock Gate (visible by default so chats never flash before unlock) -->
+  <div class="lock-overlay" id="lockOverlay" aria-hidden="false">
     <form class="lock-card" id="lockForm" autocomplete="off">
       <img src="./icon.svg" alt="" class="lock-logo" width="54" height="54" />
-      <h1 class="lock-title">CKEY Chat đã khóa</h1>
-      <p class="lock-sub" id="lockSubtitle">Nhập mật khẩu của bạn để mở khóa lịch sử chat & API Key.</p>
+      <h1 class="lock-title">CKEY Chat riêng tư</h1>
+      <p class="lock-sub" id="lockSubtitle">Nhập mật khẩu để mở khóa & đồng bộ các đoạn chat PC ⇄ Điện thoại.</p>
 
       <!-- Honeypot trap: bots autofill hidden fields -->
       <div class="hp-trap" aria-hidden="true">
@@ -51,12 +51,12 @@
 
       <div class="lock-meta">
         <span>Bảo vệ bởi PBKDF2-SHA256 · Constant-time · Anti-Bot</span>
-        <span id="lockModeBadge">Khóa cục bộ</span>
+        <span id="lockModeBadge">Xác thực Server + Đồng bộ E2E</span>
       </div>
     </form>
   </div>
 
-  <div class="app-shell" id="appShell">
+  <div class="app-shell" id="appShell" hidden aria-hidden="true">
     <!-- Sidebar Backdrop (Mobile) -->
     <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
 

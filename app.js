@@ -27,6 +27,7 @@
     autoSync: true,
     syncIncludeKey: true,
     lastSyncAt: null,
+    deletedChatIds: [],
   };
 
   const DEFAULT_WALLET = {
@@ -167,6 +168,8 @@
   let lastActivityAt = Date.now();
   let lockoutTimerId = null;
   let autoLockIntervalId = null;
+  let syncPushTimerId = null;
+  let isSyncPulling = false;
 
   let activeModelFilter = 'all';
   let pendingImages = [];
@@ -441,6 +444,11 @@
     closeModal('securityModal');
     closeSidebarMobile();
 
+    // Remove rendered chats from DOM so DevTools shows nothing while locked
+    if (el.chatList) el.chatList.innerHTML = '';
+    if (el.messagesInner) el.messagesInner.innerHTML = '';
+
+    el.appShell.hidden = true;
     el.appShell.setAttribute('inert', '');
     el.appShell.setAttribute('aria-hidden', 'true');
     el.lockOverlay.hidden = false;
@@ -448,7 +456,7 @@
     el.lockPasswordInput.value = '';
     el.lockHoneypot.value = '';
     el.lockSubtitle.textContent = security.syncBackendUrl
-      ? 'Xác thực qua Server bảo mật để mở khóa & đồng bộ chat PC ⇄ ĐT.'
+      ? 'Nhập mật khẩu để mở khóa & đồng bộ các đoạn chat PC ⇄ Điện thoại.'
       : 'Nhập mật khẩu của bạn để mở khóa lịch sử chat & API Key.';
     showLockError('');
     updateBotSliderRequirement();
@@ -464,11 +472,15 @@
     lastActivityAt = Date.now();
     el.lockOverlay.hidden = true;
     el.lockOverlay.setAttribute('aria-hidden', 'true');
+    el.appShell.hidden = false;
     el.appShell.removeAttribute('inert');
     el.appShell.removeAttribute('aria-hidden');
     el.lockPasswordInput.value = '';
     showLockError('');
+    updateStatusUI();
     updateSecurityIndicators();
+    renderChatList();
+    renderMessages(true);
   }
 
   async function handleUnlockSubmit(e) {
@@ -576,11 +588,12 @@
       security.lockUntil = 0;
       saveSecurity();
       unlockAppUI();
-      showToast('Đã mở khóa ứng dụng');
 
-      // Pull latest cloud chats automatically when backend sync is configured
+      // Pull latest cloud chats automatically when backend sync is configured (and push local chats if cloud is empty or older)
       if (security.syncBackendUrl && security.sessionToken && activeVaultKey) {
-        pullVaultFromCloud(true).catch(() => {});
+        await pullVaultFromCloud(false).catch(() => {});
+      } else {
+        showToast('Đã mở khóa ứng dụng');
       }
     } catch (err) {
       showLockError(`Lỗi xác minh: ${err.message || err}`);
@@ -741,6 +754,15 @@
     showToast('Đã tắt khóa mật khẩu');
   }
 
+  function scheduleAutoSyncPush(delayMs = 900) {
+    if (!security.syncBackendUrl || !security.autoSync || !security.sessionToken || !activeVaultKey) return;
+    clearTimeout(syncPushTimerId);
+    syncPushTimerId = setTimeout(() => {
+      syncPushTimerId = null;
+      pushVaultToCloud(true).catch(() => {});
+    }, delayMs);
+  }
+
   // E2E Encrypted Sync Helpers
   function buildSyncPayload() {
     const settingsCopy = { ...settings };
@@ -749,28 +771,49 @@
     if (!security.syncIncludeKey) delete walletCopy.profileApiKey;
     return {
       app: 'ckey-web-chat',
-      version: 1,
+      version: 2,
       updatedAt: Date.now(),
       settings: settingsCopy,
       wallet: walletCopy,
       chats,
+      deletedChatIds: Array.isArray(security.deletedChatIds) ? security.deletedChatIds.slice(-150) : [],
       activeChatId,
     };
   }
 
   function applyMergedSyncPayload(data) {
     if (!data || !Array.isArray(data.chats)) throw new Error('Dữ liệu giải mã không đúng định dạng.');
-    // Merge chats by id keeping the newer updatedAt
+
+    const deletedSet = new Set([
+      ...(Array.isArray(security.deletedChatIds) ? security.deletedChatIds : []),
+      ...(Array.isArray(data.deletedChatIds) ? data.deletedChatIds : []),
+    ]);
+    security.deletedChatIds = Array.from(deletedSet).slice(-150);
+
+    // Track whether local has any chat/updates that Cloud doesn't have yet
+    const remoteMap = new Map();
+    for (const c of data.chats) if (c?.id && !deletedSet.has(c.id)) remoteMap.set(c.id, c);
+
+    let localHasNewer = false;
     const map = new Map();
-    for (const c of chats) if (c?.id) map.set(c.id, c);
+    for (const c of chats) {
+      if (!c?.id || deletedSet.has(c.id)) continue;
+      map.set(c.id, c);
+      const rc = remoteMap.get(c.id);
+      if (!rc || (Number(c.updatedAt) || 0) > (Number(rc.updatedAt) || 0)) {
+        localHasNewer = true;
+      }
+    }
     for (const c of data.chats) {
-      if (!c?.id) continue;
+      if (!c?.id || deletedSet.has(c.id)) continue;
       const existing = map.get(c.id);
       if (!existing || (Number(c.updatedAt) || 0) >= (Number(existing.updatedAt) || 0)) {
         map.set(c.id, c);
       }
     }
+
     chats = Array.from(map.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    if (activeChatId && deletedSet.has(activeChatId)) activeChatId = '';
     if (!activeChatId && chats[0]) activeChatId = chats[0].id;
 
     if (data.settings && typeof data.settings === 'object') {
@@ -787,11 +830,13 @@
       saveJSON(STORAGE_KEYS.wallet, wallet);
     }
 
+    saveSecurity();
     saveJSON(STORAGE_KEYS.chats, chats);
     if (activeChatId) localStorage.setItem(STORAGE_KEYS.activeId, activeChatId);
     updateStatusUI();
     renderChatList();
     renderMessages(false);
+    return { localHasNewer };
   }
 
   async function requireVaultKeyForSync() {
@@ -861,6 +906,7 @@
   }
 
   async function pullVaultFromCloud(silent = false) {
+    if (isSyncPulling) return;
     const base = (security.syncBackendUrl || el.syncBackendUrlInput.value || '').trim().replace(/\/+$/, '');
     if (!base || !security.sessionToken) {
       if (!silent) {
@@ -871,6 +917,7 @@
     }
     const key = await requireVaultKeyForSync();
     if (!key) return;
+    isSyncPulling = true;
     if (!silent) {
       el.syncStatusResult.textContent = 'Đang kéo & giải mã từ Cloud...';
       el.syncStatusResult.className = 'conn-result';
@@ -882,33 +929,40 @@
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.ok) throw new Error(json.message || `HTTP ${res.status}`);
       if (!json.exists || !json.envelope) {
-        // First time cloud vault is empty: push existing local chats automatically when autoSync is on
+        // First time cloud vault is empty: push existing local chats automatically
         if (chats.length > 0 && security.autoSync) {
           await pushVaultToCloud(true);
           if (!silent) {
-            el.syncStatusResult.textContent = `Đã khởi tạo Cloud với ${chats.length} đoạn chat hiện có.`;
+            el.syncStatusResult.textContent = `Đã đồng bộ ${chats.length} đoạn chat lên Cloud.`;
             el.syncStatusResult.className = 'conn-result ok';
+            showToast(`Đã đẩy ${chats.length} đoạn chat lên Cloud`);
           }
         } else if (!silent) {
-          el.syncStatusResult.textContent = 'Trên Cloud chưa có bản sao lưu nào.';
+          el.syncStatusResult.textContent = 'Cloud sẵn sàng (chưa có đoạn chat nào).';
           el.syncStatusResult.className = 'conn-result';
         }
         return;
       }
       const decrypted = await window.VaultCrypto.decryptJSON(json.envelope, key);
-      applyMergedSyncPayload(decrypted);
+      const { localHasNewer } = applyMergedSyncPayload(decrypted);
       security.lastSyncAt = json.updatedAt || Date.now();
       saveSecurity();
+      // If this device had newer local chats not on Cloud yet, push merged result back up
+      if (localHasNewer && security.autoSync) {
+        await pushVaultToCloud(true);
+      }
       if (!silent) {
-        el.syncStatusResult.textContent = `Đã đồng bộ về máy (${chats.length} đoạn chat)`;
+        el.syncStatusResult.textContent = `Đã đồng bộ (${chats.length} đoạn chat)`;
         el.syncStatusResult.className = 'conn-result ok';
-        showToast('Đã kéo & hợp nhất lịch sử chat');
+        showToast(`Đã đồng bộ ${chats.length} đoạn chat`);
       }
     } catch (err) {
       if (!silent) {
         el.syncStatusResult.textContent = `Lỗi kéo dữ liệu: ${err.message}`;
         el.syncStatusResult.className = 'conn-result err';
       }
+    } finally {
+      isSyncPulling = false;
     }
   }
 
@@ -1323,6 +1377,7 @@
       chat.updatedAt = Date.now();
       saveJSON(STORAGE_KEYS.chats, chats);
       renderChatList();
+      scheduleAutoSyncPush();
     }
   }
 
@@ -1331,6 +1386,12 @@
     if (!chat) return;
     if (!window.confirm(`Xóa đoạn chat "${chat.title}"?`)) return;
     chats = chats.filter((c) => c.id !== id);
+    if (!Array.isArray(security.deletedChatIds)) security.deletedChatIds = [];
+    if (!security.deletedChatIds.includes(id)) {
+      security.deletedChatIds.push(id);
+      security.deletedChatIds = security.deletedChatIds.slice(-150);
+      saveSecurity();
+    }
     if (activeChatId === id) {
       activeChatId = chats[0]?.id || '';
       localStorage.setItem(STORAGE_KEYS.activeId, activeChatId);
@@ -1338,6 +1399,7 @@
     saveJSON(STORAGE_KEYS.chats, chats);
     renderChatList();
     renderMessages(true);
+    scheduleAutoSyncPush(400);
   }
 
   function formatRelativeTime(ts) {
@@ -2628,6 +2690,7 @@
     renderMessages(false);
     closeModal('settingsModal');
     showToast('Đã lưu cài đặt');
+    scheduleAutoSyncPush(600);
   }
 
   async function testConnection() {
@@ -3013,25 +3076,46 @@
     });
   }
 
-  // Register Service Worker (PWA)
+  // Register Service Worker (PWA) with automatic refresh on actual SW upgrade
   function registerSW() {
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+      const hadController = Boolean(navigator.serviceWorker.controller);
+      let reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (hadController && !reloaded && !isStreaming) {
+          reloaded = true;
+          window.location.reload();
+        }
+      });
       navigator.serviceWorker.register('./sw.js').then((reg) => {
         reg.update().catch(() => {});
       }).catch(() => {});
     }
   }
 
-  // Init
+  // Pull latest cloud chats whenever switching back to the tab on PC or Phone
+  document.addEventListener('visibilitychange', () => {
+    if (
+      document.visibilityState === 'visible' &&
+      !isAppLocked &&
+      !isStreaming &&
+      security.syncBackendUrl &&
+      security.autoSync &&
+      security.sessionToken &&
+      activeVaultKey
+    ) {
+      pullVaultFromCloud(true).catch(() => {});
+    }
+  });
+
+  // Init: NEVER render chats into DOM before password gate is cleared
   applyTheme(settings.theme);
-  updateStatusUI();
-  updateSecurityIndicators();
-  renderChatList();
-  renderMessages(true);
   bindEvents();
   startAutoLockWatcher();
   if (hasLockProtection()) {
     lockApp();
+  } else {
+    unlockAppUI();
   }
   registerSW();
   // Silently refresh model pricing catalog in background if cache is small
