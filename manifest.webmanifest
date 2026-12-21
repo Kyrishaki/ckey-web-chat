@@ -1,0 +1,19 @@
+{
+  "name": "CKEY Chat UI",
+  "short_name": "CKEY Chat",
+  "description": "Giao diện Web Chat chuẩn Mobile & PC cho CKEY.VN và mọi API tương thích OpenAI.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0b1120",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
