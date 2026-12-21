@@ -15,7 +15,8 @@
     salt: '',
     verifier: '',
     iterations: 210000,
-    autoLockMinutes: 15,
+    autoLockMinutes: 0,
+    autoLockDisabledV6: true,
     failCount: 0,
     lockUntil: 0,
     syncBackendUrl: '',
@@ -130,6 +131,12 @@
   if (!Array.isArray(modelsList) || modelsList.length === 0) modelsList = FALLBACK_MODELS;
   let wallet = { ...DEFAULT_WALLET, ...loadJSON(STORAGE_KEYS.wallet, {}) };
   let security = { ...DEFAULT_SECURITY, ...loadJSON(STORAGE_KEYS.security, {}) };
+  // One-time migration: turn off idle auto-lock for existing browsers
+  if (!security.autoLockDisabledV6) {
+    security.autoLockMinutes = 0;
+    security.autoLockDisabledV6 = true;
+    saveJSON(STORAGE_KEYS.security, security);
+  }
   let activeVaultKey = null; // AES-256-GCM CryptoKey held in memory only while unlocked
   let isAppLocked = false;
   let lastActivityAt = Date.now();
@@ -589,7 +596,7 @@
     el.confirmMasterPwInput.value = '';
     el.pwStrengthFill.style.width = '0';
     el.pwStrengthLabel.textContent = 'Chưa nhập';
-    el.autoLockSelect.value = String(security.autoLockMinutes ?? 15);
+    el.autoLockSelect.value = String(security.autoLockMinutes ?? 0);
     el.secLockResult.textContent = '';
     el.secLockResult.className = 'conn-result';
 
