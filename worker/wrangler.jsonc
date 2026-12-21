@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ckey-chat-sync-worker",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-22",
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "vars": {
+    "ALLOWED_ORIGIN": "https://kyrishaki.github.io",
+    "TURNSTILE_SITE_KEY": ""
+  },
+  "kv_namespaces": [
+    {
+      "binding": "VAULT_KV",
+      "id": "REPLACE_WITH_KV_NAMESPACE_ID"
+    }
+  ]
+}

@@ -7,6 +7,22 @@
     activeId: 'ckey_chat_active_id_v1',
     modelsCache: 'ckey_chat_models_cache_v1',
     wallet: 'ckey_chat_wallet_v1',
+    security: 'ckey_chat_security_v1',
+  };
+
+  const DEFAULT_SECURITY = {
+    enabled: false,
+    salt: '',
+    verifier: '',
+    iterations: 210000,
+    autoLockMinutes: 15,
+    failCount: 0,
+    lockUntil: 0,
+    syncBackendUrl: '',
+    sessionToken: '',
+    autoSync: true,
+    syncIncludeKey: true,
+    lastSyncAt: null,
   };
 
   const DEFAULT_WALLET = {
@@ -106,6 +122,12 @@
   let modelsList = loadJSON(STORAGE_KEYS.modelsCache, FALLBACK_MODELS);
   if (!Array.isArray(modelsList) || modelsList.length === 0) modelsList = FALLBACK_MODELS;
   let wallet = { ...DEFAULT_WALLET, ...loadJSON(STORAGE_KEYS.wallet, {}) };
+  let security = { ...DEFAULT_SECURITY, ...loadJSON(STORAGE_KEYS.security, {}) };
+  let activeVaultKey = null; // AES-256-GCM CryptoKey held in memory only while unlocked
+  let isAppLocked = false;
+  let lastActivityAt = Date.now();
+  let lockoutTimerId = null;
+  let autoLockIntervalId = null;
 
   let activeModelFilter = 'all';
   let pendingImages = [];
@@ -201,6 +223,49 @@
     saveSyncConfigBtn: $('saveSyncConfigBtn'),
     syncBalanceNowBtn: $('syncBalanceNowBtn'),
     syncBalanceResult: $('syncBalanceResult'),
+    // Lock Gate
+    lockOverlay: $('lockOverlay'),
+    lockForm: $('lockForm'),
+    lockSubtitle: $('lockSubtitle'),
+    lockHoneypot: $('lockHoneypot'),
+    lockPasswordInput: $('lockPasswordInput'),
+    toggleLockVisBtn: $('toggleLockVisBtn'),
+    botCheckBox: $('botCheckBox'),
+    botCheckSlider: $('botCheckSlider'),
+    botCheckStatus: $('botCheckStatus'),
+    lockError: $('lockError'),
+    lockSubmitBtn: $('lockSubmitBtn'),
+    lockModeBadge: $('lockModeBadge'),
+    // Security & Sync Modal
+    topLockBtn: $('topLockBtn'),
+    openSecurityBtn: $('openSecurityBtn'),
+    sidebarSecurityLabel: $('sidebarSecurityLabel'),
+    securityModal: $('securityModal'),
+    lockStatusCard: $('lockStatusCard'),
+    lockStateTitle: $('lockStateTitle'),
+    lockStateDesc: $('lockStateDesc'),
+    lockNowBtn: $('lockNowBtn'),
+    currentPwField: $('currentPwField'),
+    currentMasterPwInput: $('currentMasterPwInput'),
+    newPwLabel: $('newPwLabel'),
+    newMasterPwInput: $('newMasterPwInput'),
+    pwStrengthFill: $('pwStrengthFill'),
+    pwStrengthLabel: $('pwStrengthLabel'),
+    confirmMasterPwInput: $('confirmMasterPwInput'),
+    autoLockSelect: $('autoLockSelect'),
+    saveMasterPwBtn: $('saveMasterPwBtn'),
+    disableMasterPwBtn: $('disableMasterPwBtn'),
+    secLockResult: $('secLockResult'),
+    syncBackendUrlInput: $('syncBackendUrlInput'),
+    autoSyncToggle: $('autoSyncToggle'),
+    syncIncludeKeyToggle: $('syncIncludeKeyToggle'),
+    saveSyncBackendBtn: $('saveSyncBackendBtn'),
+    syncPushBtn: $('syncPushBtn'),
+    syncPullBtn: $('syncPullBtn'),
+    syncStatusResult: $('syncStatusResult'),
+    exportVaultBtn: $('exportVaultBtn'),
+    importVaultBtn: $('importVaultBtn'),
+    importVaultInput: $('importVaultInput'),
     // Toast
     toast: $('toast'),
   };
@@ -254,6 +319,591 @@
     document.documentElement.setAttribute('data-theme', mode);
     const meta = document.getElementById('themeColorMeta');
     if (meta) meta.setAttribute('content', mode === 'light' ? '#ffffff' : '#0b1120');
+  }
+
+  function saveSecurity() {
+    saveJSON(STORAGE_KEYS.security, security);
+  }
+
+  function hasLockProtection() {
+    return Boolean(security.enabled && security.salt && security.verifier) || Boolean(security.syncBackendUrl);
+  }
+
+  function updateSecurityIndicators() {
+    const enabled = Boolean(security.enabled && security.salt && security.verifier);
+    el.topLockBtn.classList.toggle('locked-on', enabled || Boolean(security.syncBackendUrl));
+    el.topLockBtn.title = enabled ? 'Khóa ứng dụng ngay' : 'Bảo mật, khóa & đồng bộ';
+    el.sidebarSecurityLabel.textContent = enabled ? 'Đã khóa' : 'Bảo mật';
+    el.lockModeBadge.textContent = security.syncBackendUrl
+      ? 'Xác thực Server + Mã hóa E2E'
+      : 'Khóa cục bộ AES-256';
+  }
+
+  function showLockError(msg) {
+    el.lockError.textContent = msg;
+    el.lockError.hidden = !msg;
+  }
+
+  function updateLockoutCountdown() {
+    const remaining = security.lockUntil - Date.now();
+    if (remaining > 0) {
+      const sec = Math.ceil(remaining / 1000);
+      el.lockSubmitBtn.disabled = true;
+      el.lockPasswordInput.disabled = true;
+      el.lockSubmitBtn.textContent = `Tạm khóa (${sec}s)`;
+      showLockError(`Đã tạm khóa chống dò mật khẩu. Vui lòng thử lại sau ${sec} giây.`);
+      if (!lockoutTimerId) {
+        lockoutTimerId = setInterval(updateLockoutCountdown, 1000);
+      }
+    } else {
+      if (lockoutTimerId) {
+        clearInterval(lockoutTimerId);
+        lockoutTimerId = null;
+      }
+      el.lockSubmitBtn.disabled = false;
+      el.lockPasswordInput.disabled = false;
+      el.lockSubmitBtn.textContent = 'Mở khóa';
+      if (el.lockError.textContent.startsWith('Đã tạm khóa')) {
+        showLockError('');
+      }
+    }
+  }
+
+  function updateBotSliderRequirement() {
+    const needSlider = (Number(security.failCount) || 0) >= 2;
+    el.botCheckBox.hidden = !needSlider;
+    if (needSlider) {
+      el.botCheckSlider.value = '0';
+      el.botCheckStatus.textContent = 'Chưa đạt';
+      el.botCheckStatus.classList.remove('verified');
+    }
+  }
+
+  function lockApp() {
+    if (!hasLockProtection()) {
+      openSecurityModal('lock');
+      return;
+    }
+    if (isStreaming) stopStreaming();
+    isAppLocked = true;
+    activeVaultKey = null;
+    closeModal('settingsModal');
+    closeModal('modelModal');
+    closeModal('balanceModal');
+    closeModal('securityModal');
+    closeSidebarMobile();
+
+    el.appShell.setAttribute('inert', '');
+    el.appShell.setAttribute('aria-hidden', 'true');
+    el.lockOverlay.hidden = false;
+    el.lockOverlay.setAttribute('aria-hidden', 'false');
+    el.lockPasswordInput.value = '';
+    el.lockHoneypot.value = '';
+    el.lockSubtitle.textContent = security.syncBackendUrl
+      ? 'Xác thực qua Server bảo mật để mở khóa & đồng bộ chat PC ⇄ ĐT.'
+      : 'Nhập mật khẩu của bạn để mở khóa lịch sử chat & API Key.';
+    showLockError('');
+    updateBotSliderRequirement();
+    updateLockoutCountdown();
+    updateSecurityIndicators();
+    setTimeout(() => {
+      if (!el.lockPasswordInput.disabled) el.lockPasswordInput.focus();
+    }, 60);
+  }
+
+  function unlockAppUI() {
+    isAppLocked = false;
+    lastActivityAt = Date.now();
+    el.lockOverlay.hidden = true;
+    el.lockOverlay.setAttribute('aria-hidden', 'true');
+    el.appShell.removeAttribute('inert');
+    el.appShell.removeAttribute('aria-hidden');
+    el.lockPasswordInput.value = '';
+    showLockError('');
+    updateSecurityIndicators();
+  }
+
+  async function handleUnlockSubmit(e) {
+    e.preventDefault();
+    if (!window.VaultCrypto) {
+      showLockError('Thiếu module bảo mật VaultCrypto.');
+      return;
+    }
+    if (security.lockUntil > Date.now()) {
+      updateLockoutCountdown();
+      return;
+    }
+
+    // 1. Honeypot trap
+    if (el.lockHoneypot.value.trim() !== '') {
+      security.failCount = Math.max(Number(security.failCount) || 0, 5) + 1;
+      security.lockUntil = Date.now() + window.VaultCrypto.getLockoutMs(security.failCount);
+      saveSecurity();
+      updateLockoutCountdown();
+      return;
+    }
+
+    // 2. Anti-bot slider after 2 fails
+    if ((Number(security.failCount) || 0) >= 2 && Number(el.botCheckSlider.value) < 96) {
+      showLockError('Hãy kéo thanh trượt xác minh chống bot tới hết bên phải.');
+      return;
+    }
+
+    const password = el.lockPasswordInput.value;
+    if (!password) {
+      showLockError('Vui lòng nhập mật khẩu.');
+      return;
+    }
+
+    el.lockSubmitBtn.disabled = true;
+    el.lockSubmitBtn.textContent = 'Đang xác minh...';
+    showLockError('');
+
+    try {
+      // 3. Anti-brute-force micro Proof-of-Work delay
+      await window.VaultCrypto.solveMicroPow(`${security.salt || 'ckey'}:${Date.now()}`, 2);
+
+      // 4a. Server-side verification if Sync Backend URL is set
+      if (security.syncBackendUrl) {
+        const res = await fetch(`${security.syncBackendUrl.replace(/\/+$/, '')}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            password,
+            website: el.lockHoneypot.value || '',
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          security.failCount = (Number(security.failCount) || 0) + 1;
+          const retryMs = data.retryAfter
+            ? Number(data.retryAfter) * 1000
+            : window.VaultCrypto.getLockoutMs(security.failCount);
+          if (retryMs > 0) security.lockUntil = Date.now() + retryMs;
+          saveSecurity();
+          updateBotSliderRequirement();
+          if (retryMs > 0) {
+            updateLockoutCountdown();
+          } else {
+            showLockError(data.message || 'Mật khẩu không đúng.');
+          }
+          return;
+        }
+        security.sessionToken = data.token || '';
+        // Derive AES-GCM key locally for E2E sync decryption
+        if (security.salt) {
+          const mat = await window.VaultCrypto.deriveVaultMaterial(password, security.salt, security.iterations || 210000);
+          activeVaultKey = mat.cryptoKey;
+        }
+      } else {
+        // 4b. Local constant-time PBKDF2-SHA256 verification
+        const mat = await window.VaultCrypto.deriveVaultMaterial(password, security.salt, security.iterations || 210000);
+        const match = window.VaultCrypto.constantTimeEqual(
+          mat.verifierBytes,
+          window.VaultCrypto.fromBase64(security.verifier)
+        );
+        if (!match) {
+          security.failCount = (Number(security.failCount) || 0) + 1;
+          const lockMs = window.VaultCrypto.getLockoutMs(security.failCount);
+          if (lockMs > 0) security.lockUntil = Date.now() + lockMs;
+          saveSecurity();
+          updateBotSliderRequirement();
+          if (lockMs > 0) {
+            updateLockoutCountdown();
+          } else {
+            const left = Math.max(1, 3 - security.failCount);
+            showLockError(`Mật khẩu không đúng (sai ${security.failCount} lần · còn ${left} lần trước khi tạm khóa).`);
+          }
+          return;
+        }
+        activeVaultKey = mat.cryptoKey;
+      }
+
+      // Success!
+      security.failCount = 0;
+      security.lockUntil = 0;
+      saveSecurity();
+      unlockAppUI();
+      showToast('Đã mở khóa ứng dụng');
+
+      // Pull latest cloud chats automatically when backend sync is configured
+      if (security.syncBackendUrl && security.sessionToken && activeVaultKey) {
+        pullVaultFromCloud(true).catch(() => {});
+      }
+    } catch (err) {
+      showLockError(`Lỗi xác minh: ${err.message || err}`);
+    } finally {
+      if (security.lockUntil <= Date.now()) {
+        el.lockSubmitBtn.disabled = false;
+        el.lockSubmitBtn.textContent = 'Mở khóa';
+      }
+    }
+  }
+
+  function startAutoLockWatcher() {
+    if (autoLockIntervalId) clearInterval(autoLockIntervalId);
+    const bump = () => { lastActivityAt = Date.now(); };
+    ['pointerdown', 'keydown', 'scroll', 'touchstart'].forEach((ev) => {
+      document.addEventListener(ev, bump, { passive: true });
+    });
+    autoLockIntervalId = setInterval(() => {
+      if (isAppLocked || !hasLockProtection()) return;
+      const mins = Number(security.autoLockMinutes) || 0;
+      if (mins <= 0) return;
+      if (Date.now() - lastActivityAt > mins * 60 * 1000) {
+        lockApp();
+      }
+    }, 15000);
+  }
+
+  function switchSecurityTab(tab) {
+    document.querySelectorAll('[data-sec-tab]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.secTab === tab);
+    });
+    $('secTabLock').hidden = tab !== 'lock';
+    $('secTabSync').hidden = tab !== 'sync';
+  }
+
+  function openSecurityModal(tab = 'lock') {
+    const enabled = Boolean(security.enabled && security.salt && security.verifier);
+    el.lockStatusCard.classList.toggle('enabled', enabled);
+    el.lockStateTitle.textContent = enabled
+      ? 'Đã bật khóa mật khẩu & chống BOT'
+      : 'Chưa bật khóa mật khẩu';
+    el.lockStateDesc.textContent = enabled
+      ? 'Mỗi lần mở link, tải lại trang hoặc để máy rảnh sẽ yêu cầu mật khẩu.'
+      : 'Bật mật khẩu để chặn người lạ mở app khi có link. Xác minh dùng PBKDF2-SHA256 (210.000 vòng), constant-time, khóa lũy tiến, honeypot & kéo thanh chống bot.';
+    el.lockNowBtn.hidden = !hasLockProtection();
+    el.currentPwField.hidden = !enabled;
+    el.newPwLabel.textContent = enabled ? 'Mật khẩu mới (tối thiểu 6 ký tự)' : 'Tạo mật khẩu khóa app (tối thiểu 6 ký tự)';
+    el.disableMasterPwBtn.hidden = !enabled;
+    el.currentMasterPwInput.value = '';
+    el.newMasterPwInput.value = '';
+    el.confirmMasterPwInput.value = '';
+    el.pwStrengthFill.style.width = '0';
+    el.pwStrengthLabel.textContent = 'Chưa nhập';
+    el.autoLockSelect.value = String(security.autoLockMinutes ?? 15);
+    el.secLockResult.textContent = '';
+    el.secLockResult.className = 'conn-result';
+
+    el.syncBackendUrlInput.value = security.syncBackendUrl || '';
+    el.autoSyncToggle.checked = Boolean(security.autoSync);
+    el.syncIncludeKeyToggle.checked = Boolean(security.syncIncludeKey);
+    el.syncStatusResult.textContent = security.lastSyncAt
+      ? `Lần đồng bộ gần nhất: ${formatRelativeTime(security.lastSyncAt)}`
+      : '';
+    el.syncStatusResult.className = 'conn-result';
+
+    switchSecurityTab(tab);
+    openModal('securityModal');
+  }
+
+  async function saveMasterPassword() {
+    el.secLockResult.className = 'conn-result';
+    const enabled = Boolean(security.enabled && security.salt && security.verifier);
+    const nextPw = el.newMasterPwInput.value;
+    const confirmPw = el.confirmMasterPwInput.value;
+
+    if (enabled) {
+      const curPw = el.currentMasterPwInput.value;
+      if (!curPw) {
+        el.secLockResult.textContent = 'Nhập mật khẩu hiện tại để đổi.';
+        el.secLockResult.className = 'conn-result err';
+        return;
+      }
+      const curMat = await window.VaultCrypto.deriveVaultMaterial(curPw, security.salt, security.iterations || 210000);
+      const ok = window.VaultCrypto.constantTimeEqual(
+        curMat.verifierBytes,
+        window.VaultCrypto.fromBase64(security.verifier)
+      );
+      if (!ok) {
+        el.secLockResult.textContent = 'Mật khẩu hiện tại không đúng.';
+        el.secLockResult.className = 'conn-result err';
+        return;
+      }
+    }
+
+    if (!nextPw || nextPw.length < 6) {
+      el.secLockResult.textContent = 'Mật khẩu mới phải từ 6 ký tự trở lên.';
+      el.secLockResult.className = 'conn-result err';
+      return;
+    }
+    if (nextPw !== confirmPw) {
+      el.secLockResult.textContent = 'Mật khẩu nhập lại chưa khớp.';
+      el.secLockResult.className = 'conn-result err';
+      return;
+    }
+
+    el.saveMasterPwBtn.disabled = true;
+    el.secLockResult.textContent = 'Đang tạo khóa mã hóa...';
+    try {
+      const salt = window.VaultCrypto.randomSaltBase64();
+      const mat = await window.VaultCrypto.deriveVaultMaterial(nextPw, salt, window.VaultCrypto.PBKDF2_ITERATIONS);
+      security.enabled = true;
+      security.salt = salt;
+      security.verifier = mat.verifierBase64;
+      security.iterations = window.VaultCrypto.PBKDF2_ITERATIONS;
+      security.autoLockMinutes = Number(el.autoLockSelect.value) || 0;
+      security.failCount = 0;
+      security.lockUntil = 0;
+      activeVaultKey = mat.cryptoKey;
+      saveSecurity();
+      updateSecurityIndicators();
+      el.secLockResult.textContent = 'Đã bật khóa mật khẩu & chống BOT!';
+      el.secLockResult.className = 'conn-result ok';
+      showToast('Đã lưu mật khẩu khóa ứng dụng');
+      openSecurityModal('lock');
+      el.secLockResult.textContent = 'Đã lưu mật khẩu & cập nhật tự động khóa.';
+      el.secLockResult.className = 'conn-result ok';
+    } finally {
+      el.saveMasterPwBtn.disabled = false;
+    }
+  }
+
+  async function disableMasterPassword() {
+    const curPw = el.currentMasterPwInput.value;
+    if (!curPw) {
+      el.secLockResult.textContent = 'Nhập mật khẩu hiện tại để tắt khóa.';
+      el.secLockResult.className = 'conn-result err';
+      return;
+    }
+    const curMat = await window.VaultCrypto.deriveVaultMaterial(curPw, security.salt, security.iterations || 210000);
+    const ok = window.VaultCrypto.constantTimeEqual(
+      curMat.verifierBytes,
+      window.VaultCrypto.fromBase64(security.verifier)
+    );
+    if (!ok) {
+      el.secLockResult.textContent = 'Mật khẩu hiện tại không đúng.';
+      el.secLockResult.className = 'conn-result err';
+      return;
+    }
+    security.enabled = false;
+    security.salt = '';
+    security.verifier = '';
+    security.failCount = 0;
+    security.lockUntil = 0;
+    activeVaultKey = null;
+    saveSecurity();
+    updateSecurityIndicators();
+    openSecurityModal('lock');
+    showToast('Đã tắt khóa mật khẩu');
+  }
+
+  // E2E Encrypted Sync Helpers
+  function buildSyncPayload() {
+    const settingsCopy = { ...settings };
+    if (!security.syncIncludeKey) delete settingsCopy.apiKey;
+    const walletCopy = { ...wallet };
+    if (!security.syncIncludeKey) delete walletCopy.profileApiKey;
+    return {
+      app: 'ckey-web-chat',
+      version: 1,
+      updatedAt: Date.now(),
+      settings: settingsCopy,
+      wallet: walletCopy,
+      chats,
+      activeChatId,
+    };
+  }
+
+  function applyMergedSyncPayload(data) {
+    if (!data || !Array.isArray(data.chats)) throw new Error('Dữ liệu giải mã không đúng định dạng.');
+    // Merge chats by id keeping the newer updatedAt
+    const map = new Map();
+    for (const c of chats) if (c?.id) map.set(c.id, c);
+    for (const c of data.chats) {
+      if (!c?.id) continue;
+      const existing = map.get(c.id);
+      if (!existing || (Number(c.updatedAt) || 0) >= (Number(existing.updatedAt) || 0)) {
+        map.set(c.id, c);
+      }
+    }
+    chats = Array.from(map.values()).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    if (!activeChatId && chats[0]) activeChatId = chats[0].id;
+
+    if (data.settings && typeof data.settings === 'object') {
+      const keepKey = settings.apiKey;
+      settings = { ...settings, ...data.settings };
+      if (!data.settings.apiKey && keepKey) settings.apiKey = keepKey;
+      saveJSON(STORAGE_KEYS.settings, settings);
+      applyTheme(settings.theme);
+    }
+    if (data.wallet && typeof data.wallet === 'object') {
+      const keepProfileKey = wallet.profileApiKey;
+      wallet = { ...wallet, ...data.wallet };
+      if (!data.wallet.profileApiKey && keepProfileKey) wallet.profileApiKey = keepProfileKey;
+      saveJSON(STORAGE_KEYS.wallet, wallet);
+    }
+
+    saveJSON(STORAGE_KEYS.chats, chats);
+    if (activeChatId) localStorage.setItem(STORAGE_KEYS.activeId, activeChatId);
+    updateStatusUI();
+    renderChatList();
+    renderMessages(false);
+  }
+
+  async function requireVaultKeyForSync() {
+    if (activeVaultKey) return activeVaultKey;
+    const pw = window.prompt('Nhập mật khẩu khóa app để mã hóa / giải mã đồng bộ:');
+    if (!pw) return null;
+    if (security.salt) {
+      const mat = await window.VaultCrypto.deriveVaultMaterial(pw, security.salt, security.iterations || 210000);
+      return mat.cryptoKey;
+    }
+    showToast('Hãy bật mật khẩu khóa app trước khi mã hóa đồng bộ.');
+    return null;
+  }
+
+  async function pushVaultToCloud(silent = false) {
+    const base = (security.syncBackendUrl || el.syncBackendUrlInput.value || '').trim().replace(/\/+$/, '');
+    if (!base) {
+      if (!silent) {
+        el.syncStatusResult.textContent = 'Chưa nhập Cloud Sync Backend URL.';
+        el.syncStatusResult.className = 'conn-result err';
+      }
+      return;
+    }
+    if (!security.sessionToken) {
+      if (!silent) {
+        el.syncStatusResult.textContent = 'Chưa đăng nhập phiên Server. Hãy bấm Khóa ngay rồi mở khóa bằng Server.';
+        el.syncStatusResult.className = 'conn-result err';
+      }
+      return;
+    }
+    const key = await requireVaultKeyForSync();
+    if (!key) return;
+    if (!silent) {
+      el.syncStatusResult.textContent = 'Đang mã hóa & đẩy lên Cloud...';
+      el.syncStatusResult.className = 'conn-result';
+    }
+    try {
+      const envelope = await window.VaultCrypto.encryptJSON(buildSyncPayload(), key);
+      const res = await fetch(`${base}/api/sync/push`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${security.sessionToken}`,
+        },
+        body: JSON.stringify({
+          updatedAt: Date.now(),
+          version: 1,
+          device: navigator.userAgent.includes('Mobile') ? 'Mobile' : 'PC',
+          envelope,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) throw new Error(json.message || `HTTP ${res.status}`);
+      security.lastSyncAt = json.updatedAt || Date.now();
+      saveSecurity();
+      if (!silent) {
+        el.syncStatusResult.textContent = `Đã đẩy lên Cloud (${formatRelativeTime(security.lastSyncAt)})`;
+        el.syncStatusResult.className = 'conn-result ok';
+        showToast('Đã đồng bộ chat lên Cloud');
+      }
+    } catch (err) {
+      if (!silent) {
+        el.syncStatusResult.textContent = `Lỗi đồng bộ: ${err.message}`;
+        el.syncStatusResult.className = 'conn-result err';
+      }
+    }
+  }
+
+  async function pullVaultFromCloud(silent = false) {
+    const base = (security.syncBackendUrl || el.syncBackendUrlInput.value || '').trim().replace(/\/+$/, '');
+    if (!base || !security.sessionToken) {
+      if (!silent) {
+        el.syncStatusResult.textContent = 'Chưa cấu hình URL hoặc chưa đăng nhập Server.';
+        el.syncStatusResult.className = 'conn-result err';
+      }
+      return;
+    }
+    const key = await requireVaultKeyForSync();
+    if (!key) return;
+    if (!silent) {
+      el.syncStatusResult.textContent = 'Đang kéo & giải mã từ Cloud...';
+      el.syncStatusResult.className = 'conn-result';
+    }
+    try {
+      const res = await fetch(`${base}/api/sync/pull`, {
+        headers: { Authorization: `Bearer ${security.sessionToken}` },
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) throw new Error(json.message || `HTTP ${res.status}`);
+      if (!json.exists || !json.envelope) {
+        if (!silent) {
+          el.syncStatusResult.textContent = 'Trên Cloud chưa có bản sao lưu nào.';
+          el.syncStatusResult.className = 'conn-result';
+        }
+        return;
+      }
+      const decrypted = await window.VaultCrypto.decryptJSON(json.envelope, key);
+      applyMergedSyncPayload(decrypted);
+      security.lastSyncAt = json.updatedAt || Date.now();
+      saveSecurity();
+      if (!silent) {
+        el.syncStatusResult.textContent = `Đã đồng bộ về máy (${chats.length} đoạn chat)`;
+        el.syncStatusResult.className = 'conn-result ok';
+        showToast('Đã kéo & hợp nhất lịch sử chat');
+      }
+    } catch (err) {
+      if (!silent) {
+        el.syncStatusResult.textContent = `Lỗi kéo dữ liệu: ${err.message}`;
+        el.syncStatusResult.className = 'conn-result err';
+      }
+    }
+  }
+
+  async function exportEncryptedVaultFile() {
+    let salt = security.salt;
+    let key = activeVaultKey;
+    if (!key) {
+      const pw = window.prompt('Đặt mật khẩu mã hóa file đồng bộ (.ckeyvault):');
+      if (!pw || pw.length < 4) {
+        showToast('Mật khẩu cần tối thiểu 4 ký tự.');
+        return;
+      }
+      salt = window.VaultCrypto.randomSaltBase64();
+      const mat = await window.VaultCrypto.deriveVaultMaterial(pw, salt, window.VaultCrypto.PBKDF2_ITERATIONS);
+      key = mat.cryptoKey;
+    }
+    const envelope = await window.VaultCrypto.encryptJSON(buildSyncPayload(), key);
+    const fileObj = {
+      format: 'ckey-vault-e2e',
+      version: 1,
+      salt,
+      iterations: security.iterations || window.VaultCrypto.PBKDF2_ITERATIONS,
+      exportedAt: new Date().toISOString(),
+      envelope,
+    };
+    const blob = new Blob([JSON.stringify(fileObj)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ckey-sync-${new Date().toISOString().slice(0, 10)}.ckeyvault`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Đã xuất file đồng bộ mã hóa AES-256');
+  }
+
+  async function importEncryptedVaultFile(file) {
+    try {
+      const data = JSON.parse(await file.text());
+      if (data?.format !== 'ckey-vault-e2e' || !data?.salt || !data?.envelope) {
+        throw new Error('File không đúng định dạng .ckeyvault');
+      }
+      const pw = window.prompt('Nhập mật khẩu để giải mã file .ckeyvault:');
+      if (!pw) return;
+      const mat = await window.VaultCrypto.deriveVaultMaterial(
+        pw,
+        data.salt,
+        Number(data.iterations) || window.VaultCrypto.PBKDF2_ITERATIONS
+      );
+      const decrypted = await window.VaultCrypto.decryptJSON(data.envelope, mat.cryptoKey);
+      applyMergedSyncPayload(decrypted);
+      showToast(`Đã đồng bộ ${decrypted.chats.length} đoạn chat từ file mã hóa`);
+    } catch {
+      showToast('Giải mã thất bại: Sai mật khẩu hoặc file bị lỗi.');
+    }
   }
 
   function updateStatusUI() {
@@ -521,9 +1171,13 @@
     el.syncBalanceResult.className = 'conn-result';
 
     try {
+      const headers = { 'X-CKEY-Key': key, Accept: 'application/json' };
+      if (security.sessionToken) {
+        headers.Authorization = `Bearer ${security.sessionToken}`;
+      }
       const res = await fetch(proxyUrl, {
         method: 'GET',
-        headers: { 'X-CKEY-Key': key, Accept: 'application/json' },
+        headers,
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok || json.success === false) {
@@ -1359,6 +2013,9 @@
       abortController = null;
       renderChatList();
       updateAssistantNode(assistantMsg);
+      if (security.syncBackendUrl && security.autoSync && security.sessionToken && activeVaultKey) {
+        pushVaultToCloud(true).catch(() => {});
+      }
     }
   }
 
@@ -1687,6 +2344,11 @@
 
     el.openSettingsBtn.addEventListener('click', () => { closeSidebarMobile(); openSettingsModal(); });
     el.topSettingsBtn.addEventListener('click', openSettingsModal);
+    el.openSecurityBtn.addEventListener('click', () => { closeSidebarMobile(); openSecurityModal('lock'); });
+    el.topLockBtn.addEventListener('click', () => {
+      if (hasLockProtection()) lockApp();
+      else openSecurityModal('lock');
+    });
     el.topBalanceBtn.addEventListener('click', openBalanceModal);
     el.sidebarBalanceBtn.addEventListener('click', () => { closeSidebarMobile(); openBalanceModal(); });
     el.apiStatusPill.addEventListener('click', () => { closeSidebarMobile(); openSettingsModal(); });
@@ -1765,8 +2427,76 @@
         closeModal('settingsModal');
         closeModal('modelModal');
         closeModal('balanceModal');
+        closeModal('securityModal');
         closeSidebarMobile();
       }
+    });
+
+    // Lock screen controls
+    el.lockForm.addEventListener('submit', handleUnlockSubmit);
+    el.toggleLockVisBtn.addEventListener('click', () => {
+      const hidden = el.lockPasswordInput.type === 'password';
+      el.lockPasswordInput.type = hidden ? 'text' : 'password';
+      el.toggleLockVisBtn.textContent = hidden ? 'Ẩn' : 'Hiện';
+    });
+    el.botCheckSlider.addEventListener('input', () => {
+      const ok = Number(el.botCheckSlider.value) >= 96;
+      el.botCheckStatus.textContent = ok ? 'Đã xác minh ✓' : 'Chưa đạt';
+      el.botCheckStatus.classList.toggle('verified', ok);
+    });
+
+    // Security & Sync modal controls
+    document.querySelectorAll('[data-sec-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => switchSecurityTab(btn.dataset.secTab));
+    });
+    el.newMasterPwInput.addEventListener('input', () => {
+      if (!window.VaultCrypto) return;
+      const { score, label } = window.VaultCrypto.scorePassword(el.newMasterPwInput.value);
+      const colors = ['#f87171', '#f87171', '#fbbf24', '#38bdf8', '#34d399'];
+      el.pwStrengthFill.style.width = `${(score / 4) * 100}%`;
+      el.pwStrengthFill.style.background = colors[score];
+      el.pwStrengthLabel.textContent = label;
+    });
+    el.autoLockSelect.addEventListener('change', () => {
+      security.autoLockMinutes = Number(el.autoLockSelect.value) || 0;
+      saveSecurity();
+    });
+    el.saveMasterPwBtn.addEventListener('click', saveMasterPassword);
+    el.disableMasterPwBtn.addEventListener('click', disableMasterPassword);
+    el.lockNowBtn.addEventListener('click', lockApp);
+
+    el.saveSyncBackendBtn.addEventListener('click', () => {
+      security.syncBackendUrl = el.syncBackendUrlInput.value.trim().replace(/\/+$/, '');
+      security.autoSync = el.autoSyncToggle.checked;
+      security.syncIncludeKey = el.syncIncludeKeyToggle.checked;
+      saveSecurity();
+      // Mirror backend URL into wallet proxy field too for 1-click CKEY balance sync
+      if (security.syncBackendUrl && !wallet.proxyUrl) {
+        wallet.proxyUrl = `${security.syncBackendUrl}/api/balance`;
+        saveJSON(STORAGE_KEYS.wallet, wallet);
+      }
+      updateSecurityIndicators();
+      el.syncStatusResult.textContent = security.syncBackendUrl
+        ? 'Đã lưu URL Backend (dùng chung cho Khóa, Sync & Số dư CKEY)'
+        : 'Đã xóa URL Backend';
+      el.syncStatusResult.className = 'conn-result ok';
+    });
+    el.autoSyncToggle.addEventListener('change', () => {
+      security.autoSync = el.autoSyncToggle.checked;
+      saveSecurity();
+    });
+    el.syncIncludeKeyToggle.addEventListener('change', () => {
+      security.syncIncludeKey = el.syncIncludeKeyToggle.checked;
+      saveSecurity();
+    });
+    el.syncPushBtn.addEventListener('click', () => pushVaultToCloud(false));
+    el.syncPullBtn.addEventListener('click', () => pullVaultFromCloud(false));
+    el.exportVaultBtn.addEventListener('click', exportEncryptedVaultFile);
+    el.importVaultBtn.addEventListener('click', () => el.importVaultInput.click());
+    el.importVaultInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) importEncryptedVaultFile(file);
+      e.target.value = '';
     });
 
     // Resize cleanup (avoid stale mobile drawer when rotating/resizing)
@@ -1889,9 +2619,14 @@
   // Init
   applyTheme(settings.theme);
   updateStatusUI();
+  updateSecurityIndicators();
   renderChatList();
   renderMessages(true);
   bindEvents();
+  startAutoLockWatcher();
+  if (hasLockProtection()) {
+    lockApp();
+  }
   registerSW();
   // Silently refresh model pricing catalog in background if cache is small
   if (modelsList.length <= FALLBACK_MODELS.length) {

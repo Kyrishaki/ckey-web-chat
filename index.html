@@ -18,6 +18,44 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
+  <!-- Fullscreen Password Lock Gate -->
+  <div class="lock-overlay" id="lockOverlay" hidden aria-hidden="true">
+    <form class="lock-card" id="lockForm" autocomplete="off">
+      <img src="./icon.svg" alt="" class="lock-logo" width="54" height="54" />
+      <h1 class="lock-title">CKEY Chat đã khóa</h1>
+      <p class="lock-sub" id="lockSubtitle">Nhập mật khẩu của bạn để mở khóa lịch sử chat & API Key.</p>
+
+      <!-- Honeypot trap: bots autofill hidden fields -->
+      <div class="hp-trap" aria-hidden="true">
+        <label for="lockHoneypot">Website</label>
+        <input type="text" id="lockHoneypot" name="website" tabindex="-1" autocomplete="off" />
+      </div>
+
+      <div class="lock-input-wrap">
+        <input type="password" id="lockPasswordInput" placeholder="Nhập mật khẩu mở khóa..." autocomplete="current-password" required />
+        <button type="button" class="lock-vis-btn" id="toggleLockVisBtn" aria-label="Hiện/ẩn mật khẩu">Hiện</button>
+      </div>
+
+      <!-- Anti-bot human verification slider (shown after failed attempts) -->
+      <div class="bot-check-box" id="botCheckBox" hidden>
+        <div class="bot-check-label">
+          <span>Xác minh chống bot: Kéo thanh trượt tới cuối</span>
+          <strong id="botCheckStatus">Chưa đạt</strong>
+        </div>
+        <input type="range" id="botCheckSlider" min="0" max="100" value="0" />
+      </div>
+
+      <div class="lock-error" id="lockError" role="alert" hidden></div>
+
+      <button type="submit" class="btn btn-primary lock-submit-btn" id="lockSubmitBtn">Mở khóa</button>
+
+      <div class="lock-meta">
+        <span>Bảo vệ bởi PBKDF2-SHA256 · Constant-time · Anti-Bot</span>
+        <span id="lockModeBadge">Khóa cục bộ</span>
+      </div>
+    </form>
+  </div>
+
   <div class="app-shell" id="appShell">
     <!-- Sidebar Backdrop (Mobile) -->
     <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
@@ -62,6 +100,10 @@
           <span class="status-text" id="apiStatusText">Chưa nhập API Key</span>
         </div>
         <div class="sidebar-footer-actions">
+          <button class="footer-action-btn" id="openSecurityBtn" type="button" title="Khóa mật khẩu & đồng bộ PC ⇄ ĐT">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            <span id="sidebarSecurityLabel">Bảo mật</span>
+          </button>
           <button class="footer-action-btn" id="openSettingsBtn" type="button">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09c-.658.003-1.25.396-1.51 1Z"/></svg>
             <span>Cài đặt</span>
@@ -92,6 +134,9 @@
           <button class="balance-pill" id="topBalanceBtn" type="button" title="Số dư & chi phí CKEY">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
             <span id="topBalanceText">Ví</span>
+          </button>
+          <button class="icon-btn" id="topLockBtn" type="button" title="Bảo mật, khóa & đồng bộ" aria-label="Bảo mật, khóa & đồng bộ">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
           </button>
           <button class="icon-btn" id="topNewChatBtn" type="button" title="Đoạn chat mới" aria-label="Đoạn chat mới">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
@@ -377,9 +422,127 @@
     </div>
   </div>
 
+  <!-- Security & Cross-Device Sync Modal -->
+  <div class="modal-overlay" id="securityModal" hidden aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="securityModalTitle">
+      <div class="modal-header">
+        <h2 id="securityModalTitle">Bảo mật & Đồng bộ PC ⇄ ĐT</h2>
+        <button class="icon-btn" data-close-modal="securityModal" type="button" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="modal-tabs" role="tablist">
+          <button type="button" class="tab-btn active" data-sec-tab="lock" role="tab">Khóa & Chống Bot</button>
+          <button type="button" class="tab-btn" data-sec-tab="sync" role="tab">Đồng bộ PC ⇄ ĐT</button>
+        </div>
+
+        <!-- Tab: Lock & Anti-Bot -->
+        <div class="tab-panel" id="secTabLock">
+          <div class="sec-status-card" id="lockStatusCard">
+            <div>
+              <strong id="lockStateTitle">Chưa bật khóa mật khẩu</strong>
+              <p id="lockStateDesc">Bật mật khẩu để chặn người lạ mở app khi có link. Xác minh dùng PBKDF2-SHA256 (210.000 vòng), so sánh constant-time, khóa lũy tiến, honeypot & kéo thanh chống bot.</p>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="lockNowBtn" hidden>Khóa ngay</button>
+          </div>
+
+          <div class="field" id="currentPwField" hidden>
+            <label for="currentMasterPwInput">Mật khẩu hiện tại</label>
+            <input type="password" id="currentMasterPwInput" placeholder="Nhập mật khẩu đang dùng để xác nhận" autocomplete="current-password" />
+          </div>
+
+          <div class="field">
+            <label for="newMasterPwInput" id="newPwLabel">Tạo mật khẩu khóa app (tối thiểu 6 ký tự)</label>
+            <input type="password" id="newMasterPwInput" placeholder="Nên có chữ hoa, số và ký tự đặc biệt..." autocomplete="new-password" />
+            <div class="pw-strength-row">
+              <div class="pw-strength-bar"><span id="pwStrengthFill"></span></div>
+              <small id="pwStrengthLabel">Chưa nhập</small>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="confirmMasterPwInput">Nhập lại mật khẩu</label>
+            <input type="password" id="confirmMasterPwInput" placeholder="Gõ lại mật khẩu giống ở trên" autocomplete="new-password" />
+          </div>
+
+          <div class="field">
+            <label for="autoLockSelect">Tự động khóa khi không dùng</label>
+            <select id="autoLockSelect" class="styled-select">
+              <option value="0">Chỉ khóa khi tải lại / bấm Khóa ngay</option>
+              <option value="5">Sau 5 phút không hoạt động</option>
+              <option value="15" selected>Sau 15 phút không hoạt động</option>
+              <option value="30">Sau 30 phút không hoạt động</option>
+              <option value="60">Sau 1 giờ không hoạt động</option>
+            </select>
+          </div>
+
+          <div class="inline-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="saveMasterPwBtn">Bật / Đổi mật khẩu</button>
+            <button type="button" class="btn btn-danger-ghost btn-sm" id="disableMasterPwBtn" hidden>Tắt khóa</button>
+            <span class="conn-result" id="secLockResult"></span>
+          </div>
+
+          <div class="sec-shield-list">
+            <div class="shield-item"><strong>Chống dò từng chữ:</strong> PBKDF2-SHA256 210k vòng + so sánh constant-time (XOR toàn bộ 256-bit).</div>
+            <div class="shield-item"><strong>Khóa lũy tiến:</strong> Sai 3 lần khóa 30s · 5 lần khóa 2p · 7 lần khóa 10p · 10 lần khóa 1 giờ.</div>
+            <div class="shield-item"><strong>Chống BOT tự động:</strong> Bẫy Honeypot ẩn + micro-PoW SHA-256 + thanh kéo xác minh người thật sau 2 lần sai (và hỗ trợ Cloudflare Turnstile khi gắn Worker).</div>
+          </div>
+        </div>
+
+        <!-- Tab: Sync PC <-> Phone -->
+        <div class="tab-panel" id="secTabSync" hidden>
+          <div class="sec-status-card">
+            <div>
+              <strong>Đồng bộ mã hóa đầu cuối (AES-256-GCM)</strong>
+              <p>Toàn bộ lịch sử chat, ví tiền và cấu hình (tùy chọn kèm API Key) được mã hóa bằng mật khẩu khóa app ngay trên máy bạn trước khi đẩy lên Cloud. Kể cả server cũng không đọc được nội dung chat.</p>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="syncBackendUrlInput">Cloud Sync Backend URL (Cloudflare Worker cá nhân)</label>
+            <input type="url" id="syncBackendUrlInput" placeholder="https://ckey-chat-sync-worker.yourname.workers.dev" autocomplete="off" spellcheck="false" />
+            <small class="field-hint">1 Worker duy nhất lo đủ 4 việc: <strong>Khóa mật khẩu phía server</strong>, <strong>Chống bot & khóa theo IP</strong>, <strong>Đồng bộ chat PC ⇄ ĐT</strong>, và <strong>Đồng bộ số dư thật CKEY</strong>.</small>
+          </div>
+
+          <label class="toggle-item">
+            <span>Tự động đồng bộ sau mỗi lần chat</span>
+            <input type="checkbox" id="autoSyncToggle" checked />
+          </label>
+
+          <label class="toggle-item">
+            <span>Bao gồm API Key CKEY khi mã hóa đồng bộ</span>
+            <input type="checkbox" id="syncIncludeKeyToggle" checked />
+          </label>
+
+          <div class="inline-actions">
+            <button type="button" class="btn btn-secondary btn-sm" id="saveSyncBackendBtn">Lưu URL</button>
+            <button type="button" class="btn btn-primary btn-sm" id="syncPushBtn">Đẩy lên Cloud</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="syncPullBtn">Kéo về máy</button>
+          </div>
+          <div class="conn-result" id="syncStatusResult"></div>
+
+          <div class="field divider-top">
+            <label>Đồng bộ nhanh bằng file mã hóa (không cần server)</label>
+            <div class="inline-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="exportVaultBtn">Xuất file mã hóa (.ckeyvault)</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="importVaultBtn">Nhập file mã hóa</button>
+              <input type="file" id="importVaultInput" accept=".ckeyvault,.json,application/json" hidden />
+            </div>
+            <small class="field-hint">File được mã hóa <strong>AES-256-GCM</strong> bằng mật khẩu khóa app của bạn — gửi qua Zalo/Drive/AirDrop giữa PC và điện thoại thoải mái, người khác có file cũng không mở được.</small>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-close-modal="securityModal" type="button">Đóng</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="./crypto-vault.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

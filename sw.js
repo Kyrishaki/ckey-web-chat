@@ -1,8 +1,9 @@
-const CACHE_NAME = 'ckey-chat-v2';
+const CACHE_NAME = 'ckey-chat-v3';
 const STATIC_ASSETS = [
   './',
   './index.html',
   './styles.css',
+  './crypto-vault.js',
   './app.js',
   './manifest.webmanifest',
   './icon.svg',
