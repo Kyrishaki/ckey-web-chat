@@ -268,9 +268,16 @@
           </div>
           <div class="field">
             <div class="label-row">
-              <label for="maxTokensInput">Max Tokens</label>
+              <label for="maxTokensInput">Max Tokens (0 = Tự động / tối đa)</label>
+              <div class="preset-chips compact">
+                <button class="chip-btn" type="button" data-maxtokens="8192">8K</button>
+                <button class="chip-btn" type="button" data-maxtokens="16384">16K</button>
+                <button class="chip-btn" type="button" data-maxtokens="32768">32K</button>
+                <button class="chip-btn" type="button" data-maxtokens="0">Tự động</button>
+              </div>
             </div>
-            <input type="number" id="maxTokensInput" min="64" max="65536" step="64" value="4096" />
+            <input type="number" id="maxTokensInput" min="0" max="131072" step="512" value="16384" />
+            <small class="field-hint">Model có suy nghĩ (như DeepSeek) tính <strong>cả token suy nghĩ lẫn câu trả lời</strong> vào Max Tokens. Nếu hay đứng giữa chừng, chọn <code>16K</code>, <code>32K</code> hoặc <code>Tự động (0)</code>.</small>
           </div>
         </div>
 

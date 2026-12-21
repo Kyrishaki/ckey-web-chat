@@ -57,7 +57,7 @@
     model: 'deepseek-v4-1-flash-1017-uncensored',
     systemPrompt: PROMPT_PRESETS.default,
     temperature: 0.7,
-    maxTokens: 4096,
+    maxTokens: 16384,
     stream: true,
     showReasoning: true,
     enterToSend: true,
@@ -1685,11 +1685,34 @@
       body.appendChild(md);
     }
 
+    if (!msg.pending && msg.cutoffNote) {
+      const note = document.createElement('div');
+      note.className = 'msg-truncated-note';
+      const txt = document.createElement('span');
+      txt.textContent = msg.cutoffNote;
+      note.appendChild(txt);
+      if (index === (getActiveChat()?.messages.length || 0) - 1 && (msg.finishReason === 'length' || msg.finishReason === 'incomplete')) {
+        const contBtn = document.createElement('button');
+        contBtn.type = 'button';
+        contBtn.className = 'btn btn-primary btn-sm';
+        contBtn.textContent = 'Viết tiếp';
+        contBtn.addEventListener('click', () => continueMessage(index));
+        note.appendChild(contBtn);
+      }
+      body.appendChild(note);
+    }
+
     const actions = document.createElement('div');
     actions.className = 'msg-actions';
     if (!msg.pending) {
       if (content) actions.appendChild(makeActionBtn('Copy', () => copyText(content)));
-      if (index === (getActiveChat()?.messages.length || 0) - 1) {
+      const isLast = index === (getActiveChat()?.messages.length || 0) - 1;
+      if (isLast && content && (msg.finishReason === 'length' || msg.finishReason === 'incomplete')) {
+        const cb = makeActionBtn('▶ Viết tiếp', () => continueMessage(index));
+        cb.classList.add('continue-btn');
+        actions.appendChild(cb);
+      }
+      if (isLast) {
         actions.appendChild(makeActionBtn('Tạo lại', () => regenerateLast()));
       }
       if (msg.stats) {
@@ -1858,9 +1881,28 @@
     el.messageInput.focus();
   }
 
-  async function runCompletion(chat) {
+  async function continueMessage(index) {
+    if (isStreaming) return;
+    const chat = getActiveChat();
+    if (!chat) return;
+    const target = chat.messages[index];
+    if (!target || target.role !== 'assistant') return;
+    await runCompletion(chat, target);
+  }
+
+  async function runCompletion(chat, appendToMsg = null) {
+    const isContinue = Boolean(appendToMsg);
     const apiMessages = buildApiMessages(chat);
-    const assistantMsg = {
+    if (isContinue) {
+      const tail = String(appendToMsg.content || '').slice(-120);
+      apiMessages.push({
+        role: 'user',
+        content:
+          `Câu trả lời trước bị cắt giữa chừng. Hãy viết TIẾP NGAY từ chỗ đang dừng (không lặp lại phần đã viết). Phần cuối vừa dừng là:\n"""${tail}"""`,
+      });
+    }
+
+    const assistantMsg = appendToMsg || {
       id: uid(),
       role: 'assistant',
       model: settings.model,
@@ -1868,11 +1910,22 @@
       reasoning: '',
       pending: true,
       error: '',
+      finishReason: '',
+      cutoffNote: '',
       stats: '',
       createdAt: Date.now(),
     };
 
-    chat.messages.push(assistantMsg);
+    if (isContinue) {
+      assistantMsg.pending = true;
+      assistantMsg.error = '';
+      assistantMsg.finishReason = '';
+      assistantMsg.cutoffNote = '';
+      assistantMsg.model = settings.model;
+    } else {
+      chat.messages.push(assistantMsg);
+    }
+
     renderMessages(true);
     setStreamingUI(true);
 
@@ -1880,15 +1933,64 @@
     abortController = new AbortController();
     const baseUrl = normalizeBaseUrl(settings.baseUrl);
     const useStream = Boolean(settings.stream);
+    const configuredMaxTokens = Number(settings.maxTokens);
+
+    let finishReason = '';
+    let sawDone = false;
+    let streamError = '';
+    let usage = null;
+    const initialContent = assistantMsg.content;
+    const initialReasoning = assistantMsg.reasoning;
+
+    function processSseLine(rawLine) {
+      const line = rawLine.trim();
+      if (!line || !line.startsWith('data:')) return;
+      const dataStr = line.slice(5).trim();
+      if (dataStr === '[DONE]') {
+        sawDone = true;
+        return;
+      }
+
+      let json;
+      try {
+        json = JSON.parse(dataStr);
+      } catch {
+        return;
+      }
+      if (json.error) {
+        streamError = json.error?.message || JSON.stringify(json.error);
+        return;
+      }
+      if (json.usage) usage = json.usage;
+      const choice = json.choices?.[0];
+      if (!choice) return;
+      if (choice.finish_reason) finishReason = String(choice.finish_reason);
+      const delta = choice.delta || {};
+      if (typeof delta.reasoning_content === 'string') {
+        assistantMsg.reasoning += delta.reasoning_content;
+      } else if (typeof delta.reasoning === 'string') {
+        assistantMsg.reasoning += delta.reasoning;
+      }
+      if (typeof delta.content === 'string') {
+        assistantMsg.content += delta.content;
+      } else if (Array.isArray(delta.content)) {
+        for (const p of delta.content) {
+          if (typeof p?.text === 'string') assistantMsg.content += p.text;
+        }
+      }
+    }
 
     try {
       const payload = {
         model: settings.model,
         messages: apiMessages,
         temperature: Number(settings.temperature),
-        max_tokens: Number(settings.maxTokens) || 4096,
         stream: useStream,
       };
+      // Only send max_tokens when > 0 (0 lets the model use its native maximum)
+      if (Number.isFinite(configuredMaxTokens) && configuredMaxTokens > 0) {
+        payload.max_tokens = configuredMaxTokens;
+      }
       if (useStream) payload.stream_options = { include_usage: true };
 
       const res = await fetch(`${baseUrl}/chat/completions`, {
@@ -1914,7 +2016,6 @@
       }
 
       const contentType = (res.headers.get('content-type') || '').toLowerCase();
-      let usage = null;
 
       if (useStream && contentType.includes('text/event-stream') && res.body) {
         const reader = res.body.getReader();
@@ -1923,36 +2024,21 @@
 
         while (true) {
           const { done, value } = await reader.read();
-          if (done) break;
+          if (done) {
+            buffer += decoder.decode();
+            if (buffer.trim()) {
+              for (const tailLine of buffer.split('\n')) {
+                processSseLine(tailLine);
+              }
+            }
+            break;
+          }
           buffer += decoder.decode(value, { stream: true });
           const parts = buffer.split('\n');
           buffer = parts.pop() || '';
 
           for (const rawLine of parts) {
-            const line = rawLine.trim();
-            if (!line || !line.startsWith('data:')) continue;
-            const dataStr = line.slice(5).trim();
-            if (dataStr === '[DONE]') continue;
-
-            try {
-              const json = JSON.parse(dataStr);
-              if (json.usage) usage = json.usage;
-              const choice = json.choices?.[0];
-              if (!choice) continue;
-              const delta = choice.delta || {};
-              if (typeof delta.reasoning_content === 'string') {
-                assistantMsg.reasoning += delta.reasoning_content;
-              } else if (typeof delta.reasoning === 'string') {
-                assistantMsg.reasoning += delta.reasoning;
-              }
-              if (typeof delta.content === 'string') {
-                assistantMsg.content += delta.content;
-              } else if (Array.isArray(delta.content)) {
-                for (const p of delta.content) {
-                  if (typeof p?.text === 'string') assistantMsg.content += p.text;
-                }
-              }
-            } catch {}
+            processSseLine(rawLine);
           }
 
           const now = performance.now();
@@ -1961,29 +2047,53 @@
             updateAssistantNode(assistantMsg);
           }
         }
+        if (streamError) {
+          throw new Error(streamError);
+        }
       } else {
         const json = await res.json();
         usage = json.usage || null;
+        sawDone = true;
         const choice = json.choices?.[0];
+        if (choice?.finish_reason) finishReason = String(choice.finish_reason);
         const m = choice?.message || {};
-        if (typeof m.reasoning_content === 'string') assistantMsg.reasoning = m.reasoning_content;
-        else if (typeof m.reasoning === 'string') assistantMsg.reasoning = m.reasoning;
-        if (typeof m.content === 'string') assistantMsg.content = m.content;
+        if (typeof m.reasoning_content === 'string') assistantMsg.reasoning += m.reasoning_content;
+        else if (typeof m.reasoning === 'string') assistantMsg.reasoning += m.reasoning;
+        if (typeof m.content === 'string') assistantMsg.content += m.content;
         else if (Array.isArray(m.content)) {
-          assistantMsg.content = m.content.map((p) => p?.text || '').join('');
+          assistantMsg.content += m.content.map((p) => p?.text || '').join('');
         }
         if (!assistantMsg.content && !assistantMsg.reasoning) {
           throw new Error('API trả về phản hồi rỗng. Hãy thử đổi model khác.');
         }
       }
 
+      // Detect why generation stopped prematurely
+      if (finishReason === 'length') {
+        assistantMsg.finishReason = 'length';
+        assistantMsg.cutoffNote = configuredMaxTokens > 0
+          ? `Đã chạm giới hạn Max Tokens (${configuredMaxTokens}). Model suy nghĩ tính cả phần thinking vào giới hạn này.`
+          : 'Đã chạm giới hạn độ dài đầu ra của model.';
+      } else if (finishReason === 'content_filter') {
+        assistantMsg.finishReason = 'content_filter';
+        assistantMsg.cutoffNote = 'Phản hồi bị dừng bởi bộ lọc nội dung từ upstream.';
+      } else if (useStream && !sawDone && !finishReason && (assistantMsg.content || assistantMsg.reasoning)) {
+        assistantMsg.finishReason = 'incomplete';
+        assistantMsg.cutoffNote = 'Kết nối stream bị ngắt giữa chừng trước khi AI viết xong (do mạng hoặc proxy CKEY).';
+      } else {
+        assistantMsg.finishReason = finishReason || 'stop';
+        assistantMsg.cutoffNote = '';
+      }
+
       const elapsedSec = ((performance.now() - startedAt) / 1000).toFixed(1);
+      const addedContent = assistantMsg.content.slice(initialContent.length);
+      const addedReasoning = assistantMsg.reasoning.slice(initialReasoning.length);
       const costInfo = computeRequestCostVnd(
         assistantMsg.model,
         usage,
         apiMessages,
-        assistantMsg.content,
-        assistantMsg.reasoning
+        addedContent,
+        addedReasoning
       );
       recordRequestSpend(costInfo?.cost || 0);
 
@@ -1999,11 +2109,19 @@
       if (err.name === 'AbortError') {
         if (!assistantMsg.content && !assistantMsg.reasoning) {
           assistantMsg.error = 'Đã dừng tạo phản hồi.';
+        } else {
+          assistantMsg.finishReason = 'incomplete';
+          assistantMsg.cutoffNote = 'Bạn đã dừng tạo phản hồi giữa chừng.';
         }
       } else {
-        assistantMsg.error =
-          `Lỗi gọi API (${err.message || err}).\n` +
-          `Gợi ý: Kiểm tra lại API Key, số dư CKEY hoặc thử chuyển Base URL sang https://ckey.vn/v1 trong Cài đặt.`;
+        if (assistantMsg.content || assistantMsg.reasoning) {
+          assistantMsg.finishReason = 'incomplete';
+          assistantMsg.cutoffNote = `Bị ngắt giữa chừng (${err.message || err}). Bấm "Viết tiếp" để nối tiếp.`;
+        } else {
+          assistantMsg.error =
+            `Lỗi gọi API (${err.message || err}).\n` +
+            `Gợi ý: Kiểm tra lại API Key, số dư CKEY hoặc thử chuyển Base URL sang https://ckey.vn/v1 trong Cài đặt.`;
+        }
       }
     } finally {
       assistantMsg.pending = false;
@@ -2226,7 +2344,9 @@
     settings.model = el.settingsModelInput.value.trim() || DEFAULT_SETTINGS.model;
     settings.systemPrompt = el.systemPromptInput.value;
     settings.temperature = Number(el.tempRange.value);
-    settings.maxTokens = Math.max(64, Number(el.maxTokensInput.value) || 4096);
+    settings.maxTokens = el.maxTokensInput.value === ''
+      ? 16384
+      : Math.max(0, Number(el.maxTokensInput.value) || 0);
     settings.stream = el.streamToggle.checked;
     settings.showReasoning = el.reasoningToggle.checked;
     settings.enterToSend = el.enterToSendToggle.checked;
@@ -2550,6 +2670,11 @@
       btn.addEventListener('click', () => {
         const key = btn.dataset.prompt;
         el.systemPromptInput.value = PROMPT_PRESETS[key] ?? '';
+      });
+    });
+    document.querySelectorAll('[data-maxtokens]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        el.maxTokensInput.value = btn.dataset.maxtokens;
       });
     });
     el.toggleKeyVisBtn.addEventListener('click', () => {
