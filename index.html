@@ -268,16 +268,15 @@
           </div>
           <div class="field">
             <div class="label-row">
-              <label for="maxTokensInput">Max Tokens (0 = Tự động / tối đa)</label>
+              <label for="maxTokensInput">Max Tokens (0 = Không giới hạn)</label>
               <div class="preset-chips compact">
-                <button class="chip-btn" type="button" data-maxtokens="8192">8K</button>
+                <button class="chip-btn" type="button" data-maxtokens="0">Không giới hạn</button>
                 <button class="chip-btn" type="button" data-maxtokens="16384">16K</button>
                 <button class="chip-btn" type="button" data-maxtokens="32768">32K</button>
-                <button class="chip-btn" type="button" data-maxtokens="0">Tự động</button>
               </div>
             </div>
-            <input type="number" id="maxTokensInput" min="0" max="131072" step="512" value="16384" />
-            <small class="field-hint">Model có suy nghĩ (như DeepSeek) tính <strong>cả token suy nghĩ lẫn câu trả lời</strong> vào Max Tokens. Nếu hay đứng giữa chừng, chọn <code>16K</code>, <code>32K</code> hoặc <code>Tự động (0)</code>.</small>
+            <input type="number" id="maxTokensInput" min="0" max="131072" step="512" value="0" />
+            <small class="field-hint">Mặc định đã <strong>bỏ giới hạn (0)</strong> — app không gửi <code>max_tokens</code> để model tự dùng mức tối đa của nhà cung cấp. Chỉ nhập số nếu bạn muốn tự giới hạn.</small>
           </div>
         </div>
 

@@ -57,7 +57,8 @@
     model: 'deepseek-v4-1-flash-1017-uncensored',
     systemPrompt: PROMPT_PRESETS.default,
     temperature: 0.7,
-    maxTokens: 16384,
+    maxTokens: 0,
+    noTokenLimitMigratedV5: true,
     stream: true,
     showReasoning: true,
     enterToSend: true,
@@ -114,6 +115,12 @@
   // App state
   let settings = loadJSON(STORAGE_KEYS.settings, {});
   settings = { ...DEFAULT_SETTINGS, ...settings };
+  // One-time migration: remove old 4096/16384 default token cap for existing browsers
+  if (!settings.noTokenLimitMigratedV5) {
+    settings.maxTokens = 0;
+    settings.noTokenLimitMigratedV5 = true;
+    saveJSON(STORAGE_KEYS.settings, settings);
+  }
 
   let chats = loadJSON(STORAGE_KEYS.chats, []);
   if (!Array.isArray(chats)) chats = [];
@@ -1987,7 +1994,7 @@
         temperature: Number(settings.temperature),
         stream: useStream,
       };
-      // Only send max_tokens when > 0 (0 lets the model use its native maximum)
+      // Only send max_tokens when explicitly set > 0 (0 = no client-side limit)
       if (Number.isFinite(configuredMaxTokens) && configuredMaxTokens > 0) {
         payload.max_tokens = configuredMaxTokens;
       }
@@ -2345,7 +2352,7 @@
     settings.systemPrompt = el.systemPromptInput.value;
     settings.temperature = Number(el.tempRange.value);
     settings.maxTokens = el.maxTokensInput.value === ''
-      ? 16384
+      ? 0
       : Math.max(0, Number(el.maxTokensInput.value) || 0);
     settings.stream = el.streamToggle.checked;
     settings.showReasoning = el.reasoningToggle.checked;
