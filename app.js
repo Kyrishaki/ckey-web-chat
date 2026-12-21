@@ -10,6 +10,8 @@
     security: 'ckey_chat_security_v1',
   };
 
+  const DEFAULT_SYNC_BACKEND = 'https://ckey-chat-sync-worker.crtm0101.workers.dev';
+
   const DEFAULT_SECURITY = {
     enabled: false,
     salt: '',
@@ -17,9 +19,10 @@
     iterations: 210000,
     autoLockMinutes: 0,
     autoLockDisabledV6: true,
+    syncUrlDefaultedV7: true,
     failCount: 0,
     lockUntil: 0,
-    syncBackendUrl: '',
+    syncBackendUrl: DEFAULT_SYNC_BACKEND,
     sessionToken: '',
     autoSync: true,
     syncIncludeKey: true,
@@ -136,6 +139,19 @@
     security.autoLockMinutes = 0;
     security.autoLockDisabledV6 = true;
     saveJSON(STORAGE_KEYS.security, security);
+  }
+  // One-time migration: connect existing browsers to the deployed Cloudflare Worker backend
+  if (!security.syncUrlDefaultedV7) {
+    if (!security.syncBackendUrl) {
+      security.syncBackendUrl = DEFAULT_SYNC_BACKEND;
+    }
+    security.syncUrlDefaultedV7 = true;
+    saveJSON(STORAGE_KEYS.security, security);
+  }
+  // Mirror Worker balance endpoint as default proxyUrl when unset
+  if (security.syncBackendUrl && !wallet.proxyUrl) {
+    wallet.proxyUrl = `${security.syncBackendUrl.replace(/\/+$/, '')}/api/balance`;
+    saveJSON(STORAGE_KEYS.wallet, wallet);
   }
   let activeVaultKey = null; // AES-256-GCM CryptoKey held in memory only while unlocked
   let isAppLocked = false;
@@ -504,8 +520,12 @@
           return;
         }
         security.sessionToken = data.token || '';
-        // Derive AES-GCM key locally for E2E sync decryption
-        if (security.salt) {
+        // Use server-held vaultSalt so PC & Phone always derive the exact same AES-256-GCM key
+        if (data.vaultSalt) {
+          security.salt = data.vaultSalt;
+          const mat = await window.VaultCrypto.deriveVaultMaterial(password, data.vaultSalt, security.iterations || 210000);
+          activeVaultKey = mat.cryptoKey;
+        } else if (security.salt) {
           const mat = await window.VaultCrypto.deriveVaultMaterial(password, security.salt, security.iterations || 210000);
           activeVaultKey = mat.cryptoKey;
         }
@@ -844,7 +864,14 @@
       const json = await res.json().catch(() => ({}));
       if (!res.ok || !json.ok) throw new Error(json.message || `HTTP ${res.status}`);
       if (!json.exists || !json.envelope) {
-        if (!silent) {
+        // First time cloud vault is empty: push existing local chats automatically when autoSync is on
+        if (chats.length > 0 && security.autoSync) {
+          await pushVaultToCloud(true);
+          if (!silent) {
+            el.syncStatusResult.textContent = `Đã khởi tạo Cloud với ${chats.length} đoạn chat hiện có.`;
+            el.syncStatusResult.className = 'conn-result ok';
+          }
+        } else if (!silent) {
           el.syncStatusResult.textContent = 'Trên Cloud chưa có bản sao lưu nào.';
           el.syncStatusResult.className = 'conn-result';
         }

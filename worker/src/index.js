@@ -302,8 +302,16 @@ export default {
         // Clear IP failure counter on success
         await env.VAULT_KV.delete(ipKey);
         const token = await createSessionToken(env.SESSION_SECRET);
+        // Ensure a stable server-held vaultSalt exists so PC & Phone derive the same AES-256-GCM key
+        let vaultSalt = await env.VAULT_KV.get('vault:salt');
+        if (!vaultSalt) {
+          const saltBytes = new Uint8Array(16);
+          crypto.getRandomValues(saltBytes);
+          vaultSalt = toBase64(saltBytes);
+          await env.VAULT_KV.put('vault:salt', vaultSalt);
+        }
         logEvent('login_success', { ip });
-        return jsonResp({ ok: true, token, expiresIn: SESSION_TTL_SEC }, 200, cors);
+        return jsonResp({ ok: true, token, expiresIn: SESSION_TTL_SEC, vaultSalt }, 200, cors);
       }
 
       // Authenticated routes below
@@ -356,6 +364,11 @@ export default {
             'Cache-Control': 'no-store',
           },
         });
+      }
+
+      // 6. Logout / revoke convenience (client clears local token)
+      if (request.method === 'POST' && url.pathname === '/api/auth/logout') {
+        return jsonResp({ ok: true }, 200, cors);
       }
 
       return jsonResp({ ok: false, message: 'Not found' }, 404, cors);
