@@ -68,6 +68,8 @@
     noTokenLimitMigratedV5: true,
     autoContinue: true,
     maxAutoContinues: 6,
+    crossChatMemory: true,
+    memoryNotes: '',
     characterHighlights: [],
     customPinTags: [],
     highlightDialogue: false,
@@ -264,6 +266,8 @@
     charTagsList: $('charTagsList'),
     highlightDialogueToggle: $('highlightDialogueToggle'),
     enterToSendToggle: $('enterToSendToggle'),
+    crossChatMemoryToggle: $('crossChatMemoryToggle'),
+    memoryNotesInput: $('memoryNotesInput'),
     // Pins & Quick Characters Modal
     topPinsBtn: $('topPinsBtn'),
     topPinsCount: $('topPinsCount'),
@@ -2753,11 +2757,73 @@
     }
   }
 
+  function buildCrossChatMemoryText(currentChat) {
+    if (settings.crossChatMemory === false) return '';
+    const sections = [];
+
+    const notes = String(settings.memoryNotes || '').trim();
+    if (notes) {
+      sections.push(`[Ghi nhớ lâu dài của người dùng]\n${notes.slice(0, 1200)}`);
+    }
+
+    const otherChats = chats
+      .filter((c) => c && c.id !== currentChat?.id && Array.isArray(c.messages) && c.messages.length > 0)
+      .sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+
+    // Include pinned items from other chats (titles + tags + brief excerpt)
+    const pinnedRefs = [];
+    for (const c of otherChats) {
+      for (const m of c.messages) {
+        if (m.role === 'assistant' && m.pinned && m.content) {
+          const { content } = extractThinkTags(m.content, m.reasoning);
+          const tags = Array.isArray(m.pinnedTags) && m.pinnedTags.length > 0
+            ? ` [${m.pinnedTags.join(', ')}]`
+            : '';
+          const title = m.pinnedTitle || makePinTitleFromContent(content);
+          pinnedRefs.push(`- (${c.title || 'Chat'})${tags} ${title}: ${content.replace(/\s+/g, ' ').slice(0, 180)}`);
+          if (pinnedRefs.length >= 6) break;
+        }
+      }
+      if (pinnedRefs.length >= 6) break;
+    }
+    if (pinnedRefs.length > 0) {
+      sections.push(`[Các mẩu truyện / ghi chú đã ghim ở đoạn chat khác]\n${pinnedRefs.join('\n')}`);
+    }
+
+    // Include compact summaries of up to 6 most recent other chats
+    const chatRefs = [];
+    for (const c of otherChats.slice(0, 6)) {
+      const valid = c.messages.filter((m) => !m.pending && !m.error && m.content);
+      if (valid.length === 0) continue;
+      const lastUser = [...valid].reverse().find((m) => m.role === 'user');
+      const lastAi = [...valid].reverse().find((m) => m.role === 'assistant');
+      const uTxt = lastUser ? String(lastUser.content).replace(/\s+/g, ' ').slice(0, 140) : '';
+      const aTxt = lastAi ? extractThinkTags(lastAi.content, '').content.replace(/\s+/g, ' ').slice(0, 220) : '';
+      chatRefs.push(`- "${c.title || 'Đoạn chat'}":${uTxt ? ` Bạn: ${uTxt}` : ''}${aTxt ? ` | AI: ${aTxt}` : ''}`);
+    }
+    if (chatRefs.length > 0) {
+      sections.push(`[Tóm tắt các đoạn chat gần đây khác để liên kết ngữ cảnh]\n${chatRefs.join('\n')}`);
+    }
+
+    if (sections.length === 0) return '';
+    return (
+      `=== BỘ NHỚ LIÊN KẾT GIỮA CÁC ĐOẠN CHAT ===\n` +
+      `Sử dụng thông tin dưới đây làm bối cảnh nếu người dùng nhắc lại hoặc liên kết tới các đoạn chat cũ. Không cần lặp lại nếu không liên quan.\n\n` +
+      sections.join('\n\n')
+    ).slice(0, 4200);
+  }
+
   // Send / Streaming logic
   function buildApiMessages(chat) {
     const apiMsgs = [];
+    const sysParts = [];
     if (settings.systemPrompt && settings.systemPrompt.trim()) {
-      apiMsgs.push({ role: 'system', content: settings.systemPrompt.trim() });
+      sysParts.push(settings.systemPrompt.trim());
+    }
+    const memText = buildCrossChatMemoryText(chat);
+    if (memText) sysParts.push(memText);
+    if (sysParts.length > 0) {
+      apiMsgs.push({ role: 'system', content: sysParts.join('\n\n') });
     }
     for (const m of chat.messages) {
       if (m.pending || m.error) continue;
@@ -3232,7 +3298,7 @@
     });
   }
 
-  function extractVideoFrames(file, maxFrames = 6) {
+  function extractVideoFrames(file, maxFrames = 60, onProgress = null) {
     return new Promise((resolve, reject) => {
       const url = URL.createObjectURL(file);
       const video = document.createElement('video');
@@ -3253,31 +3319,46 @@
           const duration = Number(video.duration) || 0;
           const w = video.videoWidth || 640;
           const h = video.videoHeight || 360;
-          const maxDim = 960;
+
+          // Cover the whole video from start to end:
+          // - Short video (<= 60s): 1 frame every 1s (min 4 frames)
+          // - Longer video (> 60s): maxFrames (60) evenly spaced across 0% -> 100%
+          const count = duration > 0
+            ? Math.min(maxFrames, Math.max(4, Math.ceil(duration)))
+            : 1;
+
+          // Scale down slightly when extracting many frames so upload stays fast & stable
+          const maxDim = count > 24 ? 640 : count > 10 ? 768 : 960;
+          const jpegQuality = count > 24 ? 0.62 : count > 10 ? 0.7 : 0.78;
           const ratio = Math.min(1, maxDim / Math.max(w, h));
           const canvas = document.createElement('canvas');
           canvas.width = Math.round(w * ratio);
           canvas.height = Math.round(h * ratio);
           const ctx = canvas.getContext('2d');
 
-          const count = duration > 0 ? Math.min(maxFrames, Math.max(2, Math.ceil(duration / 3))) : 1;
           const frames = [];
           const timestamps = [];
 
           for (let i = 0; i < count; i++) {
-            const t = count === 1 ? 0 : (duration * (i + 0.5)) / count;
+            const t = count === 1
+              ? 0
+              : Math.min(Math.max(0, duration - 0.05), (duration * i) / (count - 1));
             await new Promise((resSeek) => {
               video.onseeked = () => resSeek();
-              video.currentTime = Math.min(t, Math.max(0, duration - 0.05));
+              video.currentTime = t;
             });
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            frames.push(canvas.toDataURL('image/jpeg', 0.76));
+            frames.push(canvas.toDataURL('image/jpeg', jpegQuality));
             timestamps.push(`${t.toFixed(1)}s`);
+            if (typeof onProgress === 'function' && (i === 0 || i === count - 1 || (i + 1) % 5 === 0)) {
+              onProgress(i + 1, count);
+            }
           }
           cleanup();
+          const stepSec = count > 1 && duration > 0 ? (duration / (count - 1)).toFixed(1) : '0';
           resolve({
             frames,
-            note: `${duration.toFixed(1)}s · ${w}×${h} · ${frames.length} khung (${timestamps.join(', ')})`,
+            note: `${duration.toFixed(1)}s · ${w}×${h} · Toàn bộ video (${frames.length} khung, ~${stepSec}s/khung)`,
           });
         } catch (err) {
           cleanup();
@@ -3563,6 +3644,8 @@
     el.charColorInput.value = CHAR_PALETTE[draftCharacterHighlights.length % CHAR_PALETTE.length];
     renderCharTagsEditor();
     el.enterToSendToggle.checked = Boolean(settings.enterToSend);
+    el.crossChatMemoryToggle.checked = settings.crossChatMemory !== false;
+    el.memoryNotesInput.value = settings.memoryNotes || '';
     el.connTestResult.textContent = '';
     el.connTestResult.className = 'conn-result';
     openModal('settingsModal');
@@ -3586,6 +3669,8 @@
     settings.characterHighlights = draftCharacterHighlights.slice();
     settings.highlightDialogue = el.highlightDialogueToggle.checked;
     settings.enterToSend = el.enterToSendToggle.checked;
+    settings.crossChatMemory = el.crossChatMemoryToggle.checked;
+    settings.memoryNotes = el.memoryNotesInput.value.trim();
 
     saveJSON(STORAGE_KEYS.settings, settings);
     updateStatusUI();
@@ -3748,11 +3833,13 @@
       for (const f of files) {
         try {
           if (f.type.startsWith('video/')) {
-            showToast(`Đang tách khung hình từ video "${f.name}"...`);
-            const { frames, note } = await extractVideoFrames(f, 6);
+            showToast(`Đang tách toàn bộ khung hình từ "${f.name}"...`, 4000);
+            const { frames, note } = await extractVideoFrames(f, 60, (cur, total) => {
+              showToast(`Đang đọc video: ${cur}/${total} khung hình...`, 1800);
+            });
             for (const fr of frames) pendingImages.push(fr);
             pendingFiles.push({ name: f.name, kind: 'video', note, content: '' });
-            showToast(`Đã lấy ${frames.length} khung hình từ video`);
+            showToast(`Đã tách toàn bộ video (${frames.length} khung hình)`);
           } else if (f.type.startsWith('image/')) {
             const dataUrl = await compressImageFile(f);
             pendingImages.push(dataUrl);
