@@ -72,7 +72,8 @@
     maxAutoContinues: 6,
     crossChatMemory: true,
     memoryNotes: '',
-    promptFirstMode: false,
+    promptFirstMode: true,
+    promptFirstDefaultV25: true,
     characterHighlights: [],
     customPinTags: [],
     highlightDialogue: false,
@@ -143,6 +144,12 @@
   if (!settings.noTokenLimitMigratedV5) {
     settings.maxTokens = 0;
     settings.noTokenLimitMigratedV5 = true;
+    saveJSON(STORAGE_KEYS.settings, settings);
+  }
+  // One-time migration: turn on Prompt-First confirmation mode by default
+  if (!settings.promptFirstDefaultV25) {
+    settings.promptFirstMode = true;
+    settings.promptFirstDefaultV25 = true;
     saveJSON(STORAGE_KEYS.settings, settings);
   }
 
@@ -1621,7 +1628,8 @@
         ? `<button type="button" class="copy-code-btn preview-html-btn">Xem trước</button>` +
           `<button type="button" class="copy-code-btn download-html-btn">Tải .html</button>`
         : isPrompt
-        ? `<button type="button" class="copy-code-btn apply-prompt-btn">✓ Áp dụng Prompt</button>`
+        ? `<button type="button" class="copy-code-btn apply-prompt-write-btn apply-prompt-btn">✓ Duyệt & Viết ngay</button>` +
+          `<button type="button" class="copy-code-btn apply-prompt-btn">Lưu Prompt</button>`
         : '';
       const html =
         `<div class="code-block">` +
@@ -2836,8 +2844,22 @@
     ).slice(0, 4200);
   }
 
+  function looksLikeStyleAdjustment(text) {
+    const t = String(text || '').toLowerCase();
+    if (!t || t.length > 500) return false;
+    if (/viết luôn|viết ngay|bắt đầu viết|viết tiếp|tiếp tục viết|cứ viết đi/i.test(t)) return false;
+    return /(giọng văn|cách viết|phong cách viết|chỉnh prompt|sửa prompt|đổi prompt|cập nhật prompt|điều chỉnh.*(giọng|văn|cách viết|nội dung)|chỉnh.*(giọng|văn|cách viết)|đổi.*(giọng|văn|cách viết)|bớt miêu tả|tăng đối thoại)/i.test(t);
+  }
+
+  function isPromptFirstTurn(chat, isContinue) {
+    if (isContinue) return false;
+    if (settings.promptFirstMode) return true;
+    const lastUser = [...(chat?.messages || [])].reverse().find((m) => m.role === 'user');
+    return Boolean(lastUser && looksLikeStyleAdjustment(lastUser.content));
+  }
+
   // Send / Streaming logic
-  function buildApiMessages(chat) {
+  function buildApiMessages(chat, promptFirstTurn = false) {
     const apiMsgs = [];
     const sysParts = [];
     if (settings.systemPrompt && settings.systemPrompt.trim()) {
@@ -2845,15 +2867,17 @@
     }
     const memText = buildCrossChatMemoryText(chat);
     if (memText) sysParts.push(memText);
-    if (settings.promptFirstMode) {
-      sysParts.push(
-        `=== CHẾ ĐỘ CHỐT GIỌNG VĂN & CHỈNH PROMPT TRƯỚC (TIẾT KIỆM TOKEN) ===\n` +
-        `Người dùng ĐANG ĐIỀU CHỈNH giọng văn, cách viết hoặc hướng nội dung. TUYỆT ĐỐI CHƯA VIẾT truyện dài hay nội dung chính lúc này.\n` +
-        `Hãy trả lời THẬT NGẮN GỌN (dưới 180 từ) theo đúng 3 mục:\n` +
-        `1. Tóm tắt ngắn gọn thay đổi giọng văn / cách viết theo ý người dùng.\n` +
-        `2. Đưa ra bản System Prompt hoàn chỉnh mới trong khối code \`\`\`prompt ... \`\`\` (giữ lại các quy tắc tốt cũ + bổ sung điều chỉnh mới).\n` +
-        `3. Hỏi lại 1 câu ngắn: "Bạn duyệt prompt này để tôi bắt đầu viết nhé?"`
-      );
+
+    const strictPromptFirstRule =
+      `[CHỈ THỊ BẮT BUỘC — CHƯA ĐƯỢC VIẾT TRUYỆN]\n` +
+      `TUYỆT ĐỐI KHÔNG viết chương truyện, KHÔNG viết cảnh truyện, KHÔNG viết đoạn văn sáng tác dài trong lượt này.\n` +
+      `Bạn CHỈ được làm đúng 3 việc thật ngắn gọn:\n` +
+      `1. Xác nhận ngắn gọn ý muốn / giọng văn / hướng nội dung người dùng vừa nói (2–3 gạch đầu dòng).\n` +
+      `2. Viết lại bản System Prompt hoàn chỉnh mới đặt trong khối code \`\`\`prompt ... \`\`\`.\n` +
+      `3. Hỏi lại 1 câu ngắn để người dùng duyệt trước khi viết.`;
+
+    if (promptFirstTurn) {
+      sysParts.push(strictPromptFirstRule);
     }
     if (sysParts.length > 0) {
       apiMsgs.push({ role: 'system', content: sysParts.join('\n\n') });
@@ -2869,6 +2893,20 @@
         apiMsgs.push({ role: 'user', content: parts });
       } else {
         apiMsgs.push({ role: m.role, content: m.content || '' });
+      }
+    }
+
+    // Reinforce directly on the final user message so recency bias stops models from jumping straight into story writing
+    if (promptFirstTurn && apiMsgs.length > 0) {
+      const last = apiMsgs[apiMsgs.length - 1];
+      const suffix =
+        `\n\n---\n[LƯU Ý HỆ THỐNG: ĐỪNG viết truyện ngay ở lượt này! Chỉ xác nhận ngắn gọn, đưa bản System Prompt mới trong khối \`\`\`prompt ... \`\`\`, và hỏi tôi duyệt trước khi viết.]`;
+      if (last.role === 'user') {
+        if (typeof last.content === 'string') {
+          last.content += suffix;
+        } else if (Array.isArray(last.content)) {
+          last.content = [...last.content, { type: 'text', text: suffix }];
+        }
       }
     }
     return apiMsgs;
@@ -2989,7 +3027,8 @@
   async function runCompletion(chat, appendToMsg = null, autoContinueCount = 0) {
     const isContinue = Boolean(appendToMsg);
     if (!isContinue) userAborted = false;
-    const apiMessages = buildApiMessages(chat);
+    const promptFirstTurn = isPromptFirstTurn(chat, isContinue);
+    const apiMessages = buildApiMessages(chat, promptFirstTurn);
     if (isContinue) {
       const tail = String(appendToMsg.content || '').slice(-120);
       apiMessages.push({
@@ -3125,8 +3164,10 @@
         temperature: Number(settings.temperature),
         stream: useStream,
       };
-      // Only send max_tokens when explicitly set > 0 (0 = no client-side limit)
-      if (Number.isFinite(configuredMaxTokens) && configuredMaxTokens > 0) {
+      // Hard token cap during Prompt-First turns so the model can never burn money dumping a long story
+      if (promptFirstTurn) {
+        payload.max_tokens = 1200;
+      } else if (Number.isFinite(configuredMaxTokens) && configuredMaxTokens > 0) {
         payload.max_tokens = configuredMaxTokens;
       }
       if (useStream) payload.stream_options = { include_usage: true };
@@ -3226,9 +3267,10 @@
       const billingRes = finalizeRoundBilling();
       const addedContent = billingRes?.addedContent ?? assistantMsg.content.slice(initialContent.length);
 
-      // Auto-continue when hitting token limit if enabled and safe to continue
+      // Auto-continue when hitting token limit if enabled and safe to continue (never during prompt-first turns)
       const maxAuto = Math.max(1, Math.min(20, Number(settings.maxAutoContinues) || 6));
       if (
+        !promptFirstTurn &&
         settings.autoContinue &&
         !userAborted &&
         finishReason === 'length' &&
@@ -3920,16 +3962,31 @@
 
     // Delegate code block actions (Copy, Apply Prompt, HTML Live Preview, Download .html)
     el.messagesInner.addEventListener('click', (e) => {
+      const applyAndWriteBtn = e.target.closest('.apply-prompt-write-btn');
+      if (applyAndWriteBtn) {
+        const newPrompt = applyAndWriteBtn.closest('.code-block')?.querySelector('code')?.textContent?.trim() || '';
+        if (!newPrompt) return;
+        settings.systemPrompt = newPrompt;
+        settings.promptFirstMode = false;
+        saveJSON(STORAGE_KEYS.settings, settings);
+        updatePromptFirstUI();
+        applyAndWriteBtn.textContent = '✓ Đã duyệt';
+        scheduleAutoSyncPush(500);
+        showToast('Đã áp dụng Prompt & bắt đầu viết!');
+        if (!isStreaming) {
+          el.messageInput.value = 'Đồng ý với prompt này, hãy bắt đầu viết ngay theo đúng giọng văn đã chốt!';
+          sendMessage();
+        }
+        return;
+      }
       const applyPromptBtn = e.target.closest('.apply-prompt-btn');
       if (applyPromptBtn) {
         const newPrompt = applyPromptBtn.closest('.code-block')?.querySelector('code')?.textContent?.trim() || '';
         if (!newPrompt) return;
         settings.systemPrompt = newPrompt;
-        settings.promptFirstMode = false; // Ready to write after approving prompt
         saveJSON(STORAGE_KEYS.settings, settings);
-        updatePromptFirstUI();
-        applyPromptBtn.textContent = '✓ Đã áp dụng';
-        showToast('Đã cập nhật System Prompt! Bạn có thể nhắn để AI bắt đầu viết.');
+        applyPromptBtn.textContent = '✓ Đã lưu';
+        showToast('Đã lưu System Prompt mới (vẫn giữ Chốt ý trước nếu bạn muốn chỉnh tiếp).');
         scheduleAutoSyncPush(500);
         return;
       }
