@@ -176,12 +176,9 @@
           <div class="image-preview-row" id="imagePreviewRow" hidden></div>
 
           <form class="composer" id="composerForm">
-            <input type="file" id="imageFileInput" accept="image/*,video/*,.html,.htm,.css,.js,.ts,.json,.txt,.md,.svg,.xml" multiple hidden />
-            <button class="composer-tool-btn" id="attachImageBtn" type="button" title="Đính kèm ảnh, video hoặc file HTML/code" aria-label="Đính kèm tệp">
+            <input type="file" id="imageFileInput" accept="image/*" multiple hidden />
+            <button class="composer-tool-btn" id="attachImageBtn" type="button" title="Đính kèm ảnh tham khảo" aria-label="Đính kèm ảnh">
               <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
-            </button>
-            <button class="composer-tool-btn" id="openImageGenBtn" type="button" title="Tạo ảnh bằng AI" aria-label="Tạo ảnh bằng AI">
-              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275Z"/><path d="M5 3v4M19 17v4M3 5h4M17 19h4"/></svg>
             </button>
 
             <textarea
@@ -661,64 +658,6 @@
         <span>Màu tùy chỉnh</span>
       </label>
       <button type="button" class="hl-ctx-remove" id="hlCtxRemoveBtn" hidden>Bỏ màu</button>
-    </div>
-  </div>
-
-  <!-- HTML Live Preview Modal -->
-  <div class="modal-overlay" id="htmlPreviewModal" hidden aria-hidden="true">
-    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="htmlPreviewTitle">
-      <div class="modal-header">
-        <h2 id="htmlPreviewTitle">Xem trước HTML</h2>
-        <button class="icon-btn" data-close-modal="htmlPreviewModal" type="button" aria-label="Đóng">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
-        </button>
-      </div>
-      <div class="modal-body modal-body-flex" style="padding:0;">
-        <iframe id="htmlPreviewFrame" class="html-preview-frame" sandbox="allow-scripts allow-forms allow-modals" title="Xem trước mã HTML"></iframe>
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary btn-sm" id="htmlPreviewCopyBtn" type="button">Copy mã</button>
-        <button class="btn btn-primary btn-sm" id="htmlPreviewDownloadBtn" type="button">Tải file .html</button>
-        <button class="btn btn-secondary btn-sm" data-close-modal="htmlPreviewModal" type="button">Đóng</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Image Generation Modal -->
-  <div class="modal-overlay" id="imageGenModal" hidden aria-hidden="true">
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="imageGenTitle">
-      <div class="modal-header">
-        <h2 id="imageGenTitle">Tạo ảnh bằng AI</h2>
-        <button class="icon-btn" data-close-modal="imageGenModal" type="button" aria-label="Đóng">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
-        </button>
-      </div>
-      <div class="modal-body">
-        <div class="field">
-          <label for="imgGenPromptInput">Mô tả ảnh muốn tạo</label>
-          <textarea id="imgGenPromptInput" rows="3" placeholder="Ví dụ: Một quán cà phê nhỏ ở Đà Lạt dưới mưa đêm, ánh đèn vàng ấm, phong cách anime..."></textarea>
-        </div>
-        <div class="field-grid">
-          <div class="field">
-            <label for="imgGenModelInput">Model tạo ảnh</label>
-            <input type="text" id="imgGenModelInput" value="gpt-image-1" placeholder="gpt-image-1, flux, ..." autocomplete="off" spellcheck="false" />
-          </div>
-          <div class="field">
-            <label for="imgGenSizeSelect">Kích thước</label>
-            <select id="imgGenSizeSelect" class="styled-select">
-              <option value="1024x1024">Vuông (1024×1024)</option>
-              <option value="1024x1536">Dọc (1024×1536)</option>
-              <option value="1536x1024">Ngang (1536×1024)</option>
-            </select>
-          </div>
-        </div>
-        <small class="field-hint">Gọi trực tiếp <code>/images/generations</code> trên Base URL của bạn (CKEY). Ảnh tạo xong sẽ hiện thẳng trong đoạn chat kèm nút tải về.</small>
-        <div class="conn-result" id="imgGenStatus"></div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" data-close-modal="imageGenModal" type="button">Hủy</button>
-        <button class="btn btn-primary" id="imgGenSubmitBtn" type="button">Tạo ảnh</button>
-      </div>
     </div>
   </div>
 
