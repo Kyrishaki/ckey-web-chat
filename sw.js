@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ckey-chat-v17';
+const CACHE_NAME = 'ckey-chat-v18';
 const STATIC_ASSETS = [
   './',
   './index.html',

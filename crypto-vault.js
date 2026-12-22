@@ -78,9 +78,21 @@
 
     return {
       cryptoKey,
+      encKeyBase64: toBase64(encRaw),
       verifierBytes: verifierRaw,
       verifierBase64: toBase64(verifierRaw),
     };
+  }
+
+  async function importAesKeyBase64(b64) {
+    const raw = fromBase64(b64);
+    return crypto.subtle.importKey(
+      'raw',
+      raw,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    );
   }
 
   async function encryptJSON(obj, cryptoKey) {
@@ -147,6 +159,7 @@
     constantTimeEqual,
     randomSaltBase64,
     deriveVaultMaterial,
+    importAesKeyBase64,
     encryptJSON,
     decryptJSON,
     solveMicroPow,

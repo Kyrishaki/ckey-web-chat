@@ -24,6 +24,8 @@
     lockUntil: 0,
     syncBackendUrl: DEFAULT_SYNC_BACKEND,
     sessionToken: '',
+    sessionExpiresAt: 0,
+    deviceVaultKeyB64: '',
     autoSync: true,
     syncIncludeKey: true,
     lastSyncAt: null,
@@ -461,7 +463,7 @@
     }
   }
 
-  function lockApp() {
+  function lockApp(clearSession = false) {
     if (!hasLockProtection()) {
       openSecurityModal('lock');
       return;
@@ -469,6 +471,12 @@
     if (isStreaming) stopStreaming();
     isAppLocked = true;
     activeVaultKey = null;
+    if (clearSession) {
+      security.sessionToken = '';
+      security.sessionExpiresAt = 0;
+      security.deviceVaultKeyB64 = '';
+      saveSecurity();
+    }
     closeModal('settingsModal');
     closeModal('modelModal');
     closeModal('balanceModal');
@@ -581,14 +589,18 @@
           return;
         }
         security.sessionToken = data.token || '';
+        const ttlSec = Number(data.expiresIn) || (7 * 24 * 60 * 60);
+        security.sessionExpiresAt = Date.now() + ttlSec * 1000;
         // Use server-held vaultSalt so PC & Phone always derive the exact same AES-256-GCM key
         if (data.vaultSalt) {
           security.salt = data.vaultSalt;
           const mat = await window.VaultCrypto.deriveVaultMaterial(password, data.vaultSalt, security.iterations || 210000);
           activeVaultKey = mat.cryptoKey;
+          security.deviceVaultKeyB64 = mat.encKeyBase64 || '';
         } else if (security.salt) {
           const mat = await window.VaultCrypto.deriveVaultMaterial(password, security.salt, security.iterations || 210000);
           activeVaultKey = mat.cryptoKey;
+          security.deviceVaultKeyB64 = mat.encKeyBase64 || '';
         }
       } else {
         // 4b. Local constant-time PBKDF2-SHA256 verification
@@ -612,6 +624,8 @@
           return;
         }
         activeVaultKey = mat.cryptoKey;
+        security.sessionExpiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000;
+        security.deviceVaultKeyB64 = mat.encKeyBase64 || '';
       }
 
       // Success!
@@ -3373,7 +3387,7 @@
     el.topSettingsBtn.addEventListener('click', openSettingsModal);
     el.openSecurityBtn.addEventListener('click', () => { closeSidebarMobile(); openSecurityModal('lock'); });
     el.topLockBtn.addEventListener('click', () => {
-      if (hasLockProtection()) lockApp();
+      if (hasLockProtection()) lockApp(true);
       else openSecurityModal('lock');
     });
     el.topBalanceBtn.addEventListener('click', openBalanceModal);
@@ -3493,7 +3507,7 @@
     });
     el.saveMasterPwBtn.addEventListener('click', saveMasterPassword);
     el.disableMasterPwBtn.addEventListener('click', disableMasterPassword);
-    el.lockNowBtn.addEventListener('click', lockApp);
+    el.lockNowBtn.addEventListener('click', () => lockApp(true));
 
     el.saveSyncBackendBtn.addEventListener('click', () => {
       security.syncBackendUrl = el.syncBackendUrlInput.value.trim().replace(/\/+$/, '');
@@ -3792,18 +3806,46 @@
     }
   });
 
-  // Init: NEVER render chats into DOM before password gate is cleared
-  applyTheme(settings.theme);
-  bindEvents();
-  startAutoLockWatcher();
-  if (hasLockProtection()) {
-    lockApp();
-  } else {
-    unlockAppUI();
+  // Init: restore valid per-device session if unexpired, otherwise show lock gate (never leak DOM)
+  async function initApp() {
+    applyTheme(settings.theme);
+    bindEvents();
+    startAutoLockWatcher();
+
+    const now = Date.now();
+    const hasServerSession =
+      Boolean(security.syncBackendUrl) &&
+      Boolean(security.sessionToken) &&
+      Number(security.sessionExpiresAt) > now &&
+      Boolean(security.deviceVaultKeyB64);
+    const hasLocalSession =
+      !security.syncBackendUrl &&
+      Boolean(security.enabled) &&
+      Number(security.sessionExpiresAt) > now &&
+      Boolean(security.deviceVaultKeyB64);
+
+    if (!hasLockProtection()) {
+      unlockAppUI();
+    } else if (hasServerSession || hasLocalSession) {
+      try {
+        activeVaultKey = await window.VaultCrypto.importAesKeyBase64(security.deviceVaultKeyB64);
+        unlockAppUI();
+        if (hasServerSession && security.autoSync) {
+          pullVaultFromCloud(true).catch(() => {});
+        }
+      } catch {
+        lockApp(true);
+      }
+    } else {
+      lockApp(false);
+    }
+
+    registerSW();
+    // Silently refresh model pricing catalog in background if cache is small or missing current model
+    if (modelsList.length <= FALLBACK_MODELS.length || !findModelPricing(settings.model)) {
+      fetchModels(false);
+    }
   }
-  registerSW();
-  // Silently refresh model pricing catalog in background if cache is small or missing current model
-  if (modelsList.length <= FALLBACK_MODELS.length || !findModelPricing(settings.model)) {
-    fetchModels(false);
-  }
+
+  initApp();
 })();
