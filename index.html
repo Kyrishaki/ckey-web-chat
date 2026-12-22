@@ -131,6 +131,10 @@
           </button>
         </div>
         <div class="topbar-right">
+          <button class="pin-pill" id="topPinsBtn" type="button" title="Mẩu truyện đã ghim & nhân vật">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+            <span id="topPinsCount">0</span>
+          </button>
           <button class="balance-pill" id="topBalanceBtn" type="button" title="Số dư & chi phí CKEY">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></svg>
             <span id="topBalanceText">Ví</span>
@@ -309,12 +313,23 @@
           <div class="label-row">
             <label for="charNameInput">Tô màu tên nhân vật & lời thoại (đọc truyện dễ hơn)</label>
           </div>
+          <label class="toggle-item">
+            <span>Tự động nhận diện tên nhân vật trong truyện</span>
+            <input type="checkbox" id="autoDetectCharsToggle" checked />
+          </label>
           <div class="input-group">
-            <input type="text" id="charNameInput" placeholder="Tên nhân vật (vd: Lan, Minh, Kẻ Áo Đen)" autocomplete="off" />
+            <input type="text" id="charNameInput" placeholder="Thêm thủ công / ghi đè màu (vd: Lan, Minh)" autocomplete="off" />
             <input type="color" id="charColorInput" class="color-picker-btn" value="#f472b6" title="Chọn màu nhân vật" />
             <button class="btn btn-secondary btn-sm" id="addCharBtn" type="button">Thêm</button>
           </div>
           <div class="char-tags-list" id="charTagsList"></div>
+          <div class="field" id="autoDetectedWrap">
+            <div class="label-row">
+              <small class="field-hint">Tự nhận diện trong hội thoại này (nhấn × để ẩn tên nhận nhầm):</small>
+              <button class="link-btn" id="resetIgnoredCharsBtn" type="button" hidden>Hiện lại đã ẩn</button>
+            </div>
+            <div class="char-tags-list" id="autoDetectedList"></div>
+          </div>
           <label class="toggle-item">
             <span>Tô màu nhẹ lời thoại trong ngoặc kép (<code>"..."</code> / <code>“...”</code>)</span>
             <input type="checkbox" id="highlightDialogueToggle" />
@@ -568,6 +583,65 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" data-close-modal="securityModal" type="button">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pinned Stories & Characters Modal -->
+  <div class="modal-overlay" id="pinsModal" hidden aria-hidden="true">
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="pinsModalTitle">
+      <div class="modal-header">
+        <h2 id="pinsModalTitle">Mẩu truyện đã ghim & Nhân vật</h2>
+        <button class="icon-btn" data-close-modal="pinsModal" type="button" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body modal-body-flex">
+        <div class="modal-tabs" role="tablist">
+          <button type="button" class="tab-btn active" data-pins-tab="pins" role="tab">Đã ghim</button>
+          <button type="button" class="tab-btn" data-pins-tab="chars" role="tab">Nhân vật</button>
+        </div>
+
+        <!-- Tab: Pinned Stories -->
+        <div class="tab-panel pins-panel" id="pinsTabPins">
+          <div class="filter-chips" id="pinsScopeChips">
+            <button class="chip-btn active" type="button" data-pin-scope="current">Hội thoại này</button>
+            <button class="chip-btn" type="button" data-pin-scope="all">Tất cả hội thoại</button>
+          </div>
+          <div class="pins-list" id="pinsList"></div>
+          <div class="pin-reader-box" id="pinReaderBox" hidden>
+            <div class="pin-reader-header">
+              <strong id="pinReaderTitle">Đọc mẩu truyện</strong>
+              <button class="btn btn-secondary btn-sm" id="closePinReaderBtn" type="button">Quay lại danh sách</button>
+            </div>
+            <div class="pin-reader-content md" id="pinReaderContent"></div>
+          </div>
+        </div>
+
+        <!-- Tab: Auto-Detected Characters (Quick Control) -->
+        <div class="tab-panel pins-panel" id="pinsTabChars" hidden>
+          <label class="toggle-item">
+            <span>Tự động nhận diện tên nhân vật trong truyện</span>
+            <input type="checkbox" id="quickAutoDetectToggle" checked />
+          </label>
+          <label class="toggle-item">
+            <span>Tô màu nhẹ lời thoại trong ngoặc kép</span>
+            <input type="checkbox" id="quickDialogueToggle" />
+          </label>
+          <div class="input-group">
+            <input type="text" id="quickCharNameInput" placeholder="Thêm / đổi tên nhân vật..." autocomplete="off" />
+            <input type="color" id="quickCharColorInput" class="color-picker-btn" value="#38bdf8" title="Chọn màu" />
+            <button class="btn btn-primary btn-sm" id="quickAddCharBtn" type="button">Thêm</button>
+          </div>
+          <div class="label-row">
+            <small class="field-hint">Nhân vật trong hội thoại này (chạm chấm màu để đổi màu, × để ẩn):</small>
+            <button class="link-btn" id="quickResetIgnoredBtn" type="button" hidden>Hiện lại đã ẩn</button>
+          </div>
+          <div class="chars-quick-list" id="quickCharsList"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-close-modal="pinsModal" type="button">Đóng</button>
       </div>
     </div>
   </div>

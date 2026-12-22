@@ -66,7 +66,9 @@
     noTokenLimitMigratedV5: true,
     autoContinue: true,
     maxAutoContinues: 6,
+    autoDetectCharacters: true,
     characterHighlights: [],
+    ignoredCharacters: [],
     highlightDialogue: false,
     stream: true,
     showReasoning: true,
@@ -124,7 +126,39 @@
   const CHAR_PALETTE = [
     '#f472b6', '#38bdf8', '#34d399', '#fbbf24',
     '#c084fc', '#fb923c', '#2dd4bf', '#f87171',
+    '#a3e635', '#60a5fa', '#e879f9', '#facc15',
   ];
+
+  // Common Vietnamese/English words & headers that are NOT character names
+  const CHAR_STOPWORDS = new Set([
+    'tôi','tao','mình','bạn','cậu','mày','anh','chị','em','ông','bà','cô','chú','bác','dì','thím',
+    'họ','nó','hắn','nàng','chàng','ta','ngươi','kẻ','ai','gì','nào','đây','đó','kia','này','ấy',
+    'nhưng','rồi','sau','trước','khi','nếu','vì','tuy','dù','hoặc','hay','và','còn','cũng','đang',
+    'đã','sẽ','phải','vừa','chỉ','đều','rất','quá','thật','mọi','cả','nhiều','ít','hơn','nhất',
+    'một','hai','ba','bốn','năm','sáu','bảy','tám','chín','mười','những','các','mỗi','từng',
+    'trong','ngoài','trên','dưới','bên','giữa','cạnh','theo','cho','với','của','tại','từ','đến',
+    'không','chưa','đừng','chớ','hãy','nên','cần','được','bị','làm','thế','vậy','sao','bỗng',
+    'chương','phần','hồi','mục','cảnh','tập','bước','lưu ý','ghi chú','tóm tắt','ví dụ','kết luận',
+    'mở đầu','kết thúc','bối cảnh','nhân vật','mô tả','diễn biến','đối thoại','tâm lý','hành động',
+    'người','mắt','tay','chân','đầu','tim','lòng','tiếng','lời','câu','giọng','ánh','cơn','gió','mưa',
+    'đêm','ngày','sáng','trưa','chiều','tối','trời','mùa','đất','nước','lửa','bóng','ánh sáng',
+    'thành','phố','nhà','phòng','cửa','đường','làng','rừng','núi','biển','sông','hồ','quán','trường',
+    'lúc','giờ','phút','giây','hôm','mai','qua','đầu tiên','cuối cùng','tiếp theo','ngay','bây giờ',
+    'the','and','but','for','with','that','this','from','they','them','she','her','him','his','you','your',
+    'chapter','scene','part','note','notes','summary','example','warning','step','total','model','user',
+    'ai','api','url','http','https','json','css','html','js','pc','ok','vn','vnd','usd','ckey','gpt',
+    'deepseek','claude','gemini','qwen','openai','github','cloudflare','worker','token','tokens','max',
+    'hà nội','sài gòn','đà lạt','việt nam','trung quốc','nhật bản','hàn quốc','tphcm',
+    'không thể','có thể','nhìn lại','bắt đầu','đột nhiên','chỉ là','nếu như','tuy nhiên','vì vậy',
+    'mặc dù','bởi vì','sau đó','lúc này','trước đó','trong khi','một lúc','ngay lúc','đúng lúc',
+  ]);
+
+  const DIALOGUE_VERBS =
+    'nói|hỏi|đáp|cười|mỉm cười|khẽ|lẩm bẩm|thì thầm|hét|quát|gọi|nhìn|liếc|quay|bước|đứng|ngồi|gật|lắc|' +
+    'thở dài|ngập ngừng|im lặng|lạnh lùng|nhíu mày|cau mày|đỏ mặt|giật mình|sững|mở miệng|lên tiếng|' +
+    'trả lời|nắm|siết|ôm|hôn|chạm|rút|vung|lao|cúi|ngước|nức nở|khóc|hắng giọng|nhắc|bảo|kể|thủ thỉ|' +
+    'thản nhiên|bình tĩnh|khàn giọng|cười khẩy|cười nhạt|cười nhẹ|bật cười|cau có|hỏi nhỏ|nói nhỏ|đáp lại|' +
+    'said|asked|replied|whispered|smiled|laughed|sighed|nodded|looked|turned|murmured|shouted|answered';
 
   // App state
   let settings = loadJSON(STORAGE_KEYS.settings, {});
@@ -238,12 +272,33 @@
     reasoningToggle: $('reasoningToggle'),
     autoContinueToggle: $('autoContinueToggle'),
     maxAutoContinuesInput: $('maxAutoContinuesInput'),
+    autoDetectCharsToggle: $('autoDetectCharsToggle'),
     charNameInput: $('charNameInput'),
     charColorInput: $('charColorInput'),
     addCharBtn: $('addCharBtn'),
     charTagsList: $('charTagsList'),
+    autoDetectedWrap: $('autoDetectedWrap'),
+    autoDetectedList: $('autoDetectedList'),
+    resetIgnoredCharsBtn: $('resetIgnoredCharsBtn'),
     highlightDialogueToggle: $('highlightDialogueToggle'),
     enterToSendToggle: $('enterToSendToggle'),
+    // Pins & Quick Characters Modal
+    topPinsBtn: $('topPinsBtn'),
+    topPinsCount: $('topPinsCount'),
+    pinsModal: $('pinsModal'),
+    pinsScopeChips: $('pinsScopeChips'),
+    pinsList: $('pinsList'),
+    pinReaderBox: $('pinReaderBox'),
+    pinReaderTitle: $('pinReaderTitle'),
+    pinReaderContent: $('pinReaderContent'),
+    closePinReaderBtn: $('closePinReaderBtn'),
+    quickAutoDetectToggle: $('quickAutoDetectToggle'),
+    quickDialogueToggle: $('quickDialogueToggle'),
+    quickCharNameInput: $('quickCharNameInput'),
+    quickCharColorInput: $('quickCharColorInput'),
+    quickAddCharBtn: $('quickAddCharBtn'),
+    quickResetIgnoredBtn: $('quickResetIgnoredBtn'),
+    quickCharsList: $('quickCharsList'),
     exportDataBtn: $('exportDataBtn'),
     importDataBtn: $('importDataBtn'),
     importFileInput: $('importFileInput'),
@@ -1694,16 +1749,157 @@
     return { content: content.trimStart(), reasoning };
   }
 
+  let cachedAutoCharsChatId = '';
+  let cachedAutoCharsSig = '';
+  let cachedAutoChars = [];
+  let pinsScope = 'current'; // 'current' | 'all'
+
+  function hashString(str) {
+    let h = 2166136261;
+    const s = String(str || '').toLowerCase();
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function autoColorForName(name) {
+    return CHAR_PALETTE[hashString(name) % CHAR_PALETTE.length];
+  }
+
+  function isValidCharacterCandidate(rawName) {
+    const clean = String(rawName || '').trim().replace(/^[\s"'“”‘’*#\-–—:.,!?()]+|[\s"'“”‘’*#\-–—:.,!?()]+$/g, '');
+    if (!clean || clean.length < 2 || clean.length > 28) return '';
+    if (/\d/.test(clean)) return '';
+    const words = clean.split(/\s+/);
+    if (words.length > 4) return '';
+    const lower = clean.toLowerCase();
+    if (CHAR_STOPWORDS.has(lower)) return '';
+    if (words.length === 1 && lower.length < 2) return '';
+    // Every word must start with uppercase letter (except tiny Vietnamese connectors like 'của' / 'trong' avoided)
+    const upperStartRe = /^\p{Lu}/u;
+    for (const w of words) {
+      if (!upperStartRe.test(w)) return '';
+    }
+    // Reject if the whole phrase starts with a sentence-starter stopword (e.g. "Nhưng Lan")
+    if (words.length > 1 && CHAR_STOPWORDS.has(words[0].toLowerCase())) return '';
+    const ignored = Array.isArray(settings.ignoredCharacters)
+      ? settings.ignoredCharacters.map((s) => String(s).toLowerCase())
+      : [];
+    if (ignored.includes(lower)) return '';
+    return clean;
+  }
+
+  function detectCharactersInChat(chat) {
+    if (!chat || !Array.isArray(chat.messages) || chat.messages.length === 0) return [];
+    const sig = chat.messages.map((m) => (m.role === 'assistant' ? (m.content || '').length : 0)).join(',');
+    if (cachedAutoCharsChatId === chat.id && cachedAutoCharsSig === sig) {
+      const ignoredSet = new Set((settings.ignoredCharacters || []).map((s) => s.toLowerCase()));
+      return cachedAutoChars.filter((c) => !ignoredSet.has(c.name.toLowerCase()));
+    }
+
+    const scoreMap = new Map(); // lower -> { name, score, cueCount, count }
+    const addCandidate = (raw, weight, isCue) => {
+      const name = isValidCharacterCandidate(raw);
+      if (!name) return;
+      const lower = name.toLowerCase();
+      const cur = scoreMap.get(lower) || { name, score: 0, cueCount: 0, count: 0 };
+      // Prefer version with more consistent capitalization
+      cur.score += weight;
+      cur.count += 1;
+      if (isCue) cur.cueCount += 1;
+      scoreMap.set(lower, cur);
+    };
+
+    let speakerRe, actionRe, multiWordRe;
+    try {
+      // 1. Script speaker line: "**Lan:**" or "Lan:" or "— Minh:"
+      speakerRe = /(?:^|\n)\s*(?:[-–—•]\s*)?(?:\*\*)?(\p{Lu}[\p{L}'’-]*(?:\s+\p{Lu}[\p{L}'’-]*){0,2})(?:\*\*)?\s*:/gu;
+      // 2. Character + dialogue/action verb: "Minh cười", "Hàn Lập thở dài"
+      actionRe = new RegExp(
+        `(?<![\\p{L}\\p{N}_])(\\p{Lu}[\\p{L}'’-]*(?:\\s+\\p{Lu}[\\p{L}'’-]*){0,2})\\s+(?:${DIALOGUE_VERBS})(?![\\p{L}\\p{N}_])`,
+        'gu'
+      );
+      // 3. Multi-word capitalized proper noun (2–3 words): "Hàn Lập", "Khánh Vy"
+      multiWordRe = /(?<![\p{L}\p{N}_])(\p{Lu}[\p{L}'’-]+(?:\s+\p{Lu}[\p{L}'’-]+){1,2})(?![\p{L}\p{N}_])/gu;
+    } catch {
+      return [];
+    }
+
+    for (const msg of chat.messages) {
+      if (msg.role !== 'assistant' || !msg.content) continue;
+      // Strip fenced code blocks and inline code & think tags
+      const stripped = extractThinkTags(msg.content, '').content
+        .replace(/```[\s\S]*?```/g, ' ')
+        .replace(/`[^`]*`/g, ' ');
+
+      let m;
+      speakerRe.lastIndex = 0;
+      while ((m = speakerRe.exec(stripped)) !== null) {
+        addCandidate(m[1], 4, true);
+      }
+      actionRe.lastIndex = 0;
+      while ((m = actionRe.exec(stripped)) !== null) {
+        addCandidate(m[1], 2.5, true);
+      }
+      multiWordRe.lastIndex = 0;
+      while ((m = multiWordRe.exec(stripped)) !== null) {
+        addCandidate(m[1], 1, false);
+      }
+    }
+
+    const candidates = Array.from(scoreMap.values())
+      .filter((c) => {
+        const words = c.name.split(/\s+/).length;
+        // Single words must have at least 1 strong cue (speaker or action verb)
+        if (words === 1) return c.cueCount >= 1;
+        // Multi-word proper nouns need either a cue OR appearing >= 2 times
+        return c.cueCount >= 1 || c.count >= 2;
+      })
+      .sort((a, b) => b.score - a.score || b.count - a.count)
+      .slice(0, 24)
+      .map((c) => ({
+        name: c.name,
+        color: autoColorForName(c.name),
+        count: c.count,
+        source: 'auto',
+      }));
+
+    cachedAutoCharsChatId = chat.id;
+    cachedAutoCharsSig = sig;
+    cachedAutoChars = candidates;
+
+    const ignoredSet = new Set((settings.ignoredCharacters || []).map((s) => s.toLowerCase()));
+    return candidates.filter((c) => !ignoredSet.has(c.name.toLowerCase()));
+  }
+
+  function getEffectiveCharacterList(chat = getActiveChat()) {
+    const manual = Array.isArray(settings.characterHighlights)
+      ? settings.characterHighlights.filter((c) => c && c.name && c.name.trim())
+      : [];
+    const merged = new Map();
+    if (settings.autoDetectCharacters !== false && chat) {
+      for (const c of detectCharactersInChat(chat)) {
+        merged.set(c.name.toLowerCase(), { ...c, source: 'auto' });
+      }
+    }
+    // Manual entries always take priority (override auto color or add new)
+    for (const c of manual) {
+      const clean = c.name.trim();
+      merged.set(clean.toLowerCase(), { name: clean, color: c.color || '#38bdf8', source: 'manual' });
+    }
+    return Array.from(merged.values());
+  }
+
   // Safe DOM text-node highlighter for Character Names & Dialogue
   function escapeRegExp(str) {
     return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
-  function applyCharacterHighlights(container) {
+  function applyCharacterHighlights(container, chat = getActiveChat()) {
     if (!container) return;
-    const list = Array.isArray(settings.characterHighlights)
-      ? settings.characterHighlights.filter((c) => c && c.name && c.name.trim())
-      : [];
+    const list = getEffectiveCharacterList(chat);
     const hlDialogue = Boolean(settings.highlightDialogue);
     if (list.length === 0 && !hlDialogue) return;
 
@@ -1819,10 +2015,320 @@
       rm.addEventListener('click', () => {
         draftCharacterHighlights.splice(idx, 1);
         renderCharTagsEditor();
+        renderAutoDetectedEditor();
       });
       tag.appendChild(rm);
       el.charTagsList.appendChild(tag);
     });
+  }
+
+  function renderAutoDetectedEditor() {
+    if (!el.autoDetectedList) return;
+    const chat = getActiveChat();
+    const detected = detectCharactersInChat(chat);
+    const manualLower = new Set(draftCharacterHighlights.map((c) => c.name.toLowerCase()));
+    const onlyAuto = detected.filter((c) => !manualLower.has(c.name.toLowerCase()));
+
+    el.autoDetectedList.innerHTML = '';
+    const hasIgnored = Array.isArray(settings.ignoredCharacters) && settings.ignoredCharacters.length > 0;
+    if (el.resetIgnoredCharsBtn) el.resetIgnoredCharsBtn.hidden = !hasIgnored;
+
+    if (onlyAuto.length === 0) {
+      const hint = document.createElement('small');
+      hint.className = 'field-hint';
+      hint.textContent = 'Chưa phát hiện tên nhân vật tự động mới trong hội thoại này.';
+      el.autoDetectedList.appendChild(hint);
+      return;
+    }
+
+    onlyAuto.forEach((item) => {
+      const tag = document.createElement('span');
+      tag.className = 'char-tag';
+      tag.style.setProperty('--tag-c', item.color);
+      tag.title = 'Nhấn vào tên để thêm vào danh sách chỉnh màu riêng';
+      const dot = document.createElement('span');
+      dot.className = 'char-tag-color';
+      const label = document.createElement('span');
+      label.textContent = item.name;
+      label.style.cursor = 'pointer';
+      label.addEventListener('click', () => {
+        draftCharacterHighlights.push({ name: item.name, color: item.color });
+        renderCharTagsEditor();
+        renderAutoDetectedEditor();
+      });
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'char-tag-remove';
+      rm.textContent = '×';
+      rm.title = 'Ẩn tên nhận nhầm này';
+      rm.addEventListener('click', () => {
+        if (!Array.isArray(settings.ignoredCharacters)) settings.ignoredCharacters = [];
+        if (!settings.ignoredCharacters.includes(item.name.toLowerCase())) {
+          settings.ignoredCharacters.push(item.name.toLowerCase());
+          saveJSON(STORAGE_KEYS.settings, settings);
+        }
+        renderAutoDetectedEditor();
+        renderMessages(false);
+        scheduleAutoSyncPush(600);
+      });
+      tag.append(dot, label, rm);
+      el.autoDetectedList.appendChild(tag);
+    });
+  }
+
+  // Pinned Stories Helpers
+  function getAllPinnedItems(scope = 'current') {
+    const active = getActiveChat();
+    const targetChats = scope === 'all' ? chats : active ? [active] : [];
+    const items = [];
+    for (const c of targetChats) {
+      if (!Array.isArray(c.messages)) continue;
+      for (const m of c.messages) {
+        if (m.role === 'assistant' && m.pinned) {
+          items.push({ chat: c, msg: m });
+        }
+      }
+    }
+    items.sort((a, b) => (Number(b.msg.pinnedAt) || 0) - (Number(a.msg.pinnedAt) || 0));
+    return items;
+  }
+
+  function updatePinsBadge() {
+    if (!el.topPinsBtn || !el.topPinsCount) return;
+    const count = getAllPinnedItems('current').length;
+    el.topPinsCount.textContent = String(count);
+    el.topPinsBtn.classList.toggle('has-pins', count > 0);
+    el.topPinsBtn.title = count > 0
+      ? `${count} mẩu truyện đã ghim (nhấn để đọc & xem nhân vật)`
+      : 'Ghim mẩu truyện & nhân vật tự nhận diện';
+  }
+
+  function makePinTitleFromContent(content) {
+    const clean = String(content || '').trim();
+    const heading = clean.match(/^#{1,3}\s+(.+)$/m);
+    if (heading) return heading[1].replace(/[*_`]/g, '').trim().slice(0, 64);
+    const firstLine = clean.split('\n').find((l) => l.trim().length > 0) || 'Mẩu truyện đã ghim';
+    return firstLine.replace(/[*_`>#]/g, '').trim().slice(0, 60);
+  }
+
+  function togglePinMessage(msgId) {
+    const chat = getActiveChat();
+    if (!chat) return;
+    const msg = chat.messages.find((m) => m.id === msgId);
+    if (!msg || msg.role !== 'assistant') return;
+    if (msg.pinned) {
+      msg.pinned = false;
+      msg.pinnedAt = 0;
+      showToast('Đã bỏ ghim mẩu truyện');
+    } else {
+      const { content } = extractThinkTags(msg.content, msg.reasoning);
+      msg.pinned = true;
+      msg.pinnedAt = Date.now();
+      if (!msg.pinnedTitle) msg.pinnedTitle = makePinTitleFromContent(content);
+      showToast('Đã ghim mẩu truyện (xem ở nút 📌 trên đầu)');
+    }
+    chat.updatedAt = Date.now();
+    saveJSON(STORAGE_KEYS.chats, chats);
+    updatePinsBadge();
+    updateAssistantNode(msg);
+    scheduleAutoSyncPush(400);
+  }
+
+  function jumpToMessage(chatId, msgId) {
+    closeModal('pinsModal');
+    if (activeChatId !== chatId) {
+      activeChatId = chatId;
+      localStorage.setItem(STORAGE_KEYS.activeId, activeChatId);
+      renderChatList();
+      renderMessages(false);
+    }
+    requestAnimationFrame(() => {
+      const target = el.messagesInner.querySelector(`[data-msg-id="${msgId}"]`);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.classList.remove('pin-flash');
+        void target.offsetWidth;
+        target.classList.add('pin-flash');
+      }
+    });
+  }
+
+  function switchPinsTab(tab) {
+    document.querySelectorAll('[data-pins-tab]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.pinsTab === tab);
+    });
+    $('pinsTabPins').hidden = tab !== 'pins';
+    $('pinsTabChars').hidden = tab !== 'chars';
+    if (tab === 'pins') {
+      el.pinReaderBox.hidden = true;
+      el.pinsList.hidden = false;
+      el.pinsScopeChips.hidden = false;
+      renderPinsList();
+    } else {
+      renderQuickCharsTab();
+    }
+  }
+
+  function renderPinsList() {
+    const items = getAllPinnedItems(pinsScope);
+    el.pinsList.innerHTML = '';
+    if (items.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'chat-list-empty';
+      empty.textContent = pinsScope === 'current'
+        ? 'Chưa có mẩu truyện nào được ghim trong hội thoại này. Nhấn nút "📌 Ghim" dưới tin nhắn của AI để lưu lại!'
+        : 'Bạn chưa ghim mẩu truyện nào.';
+      el.pinsList.appendChild(empty);
+      return;
+    }
+
+    for (const { chat, msg } of items) {
+      const { content } = extractThinkTags(msg.content, msg.reasoning);
+      const card = document.createElement('div');
+      card.className = 'pin-card';
+
+      const head = document.createElement('div');
+      head.className = 'pin-card-head';
+      const titleWrap = document.createElement('div');
+      const title = document.createElement('div');
+      title.className = 'pin-card-title';
+      title.textContent = msg.pinnedTitle || makePinTitleFromContent(content);
+      const meta = document.createElement('div');
+      meta.className = 'pin-card-meta';
+      meta.textContent = `${chat.title || 'Hội thoại'} · ${formatRelativeTime(msg.pinnedAt)}`;
+      titleWrap.append(title, meta);
+      head.appendChild(titleWrap);
+
+      const preview = document.createElement('div');
+      preview.className = 'pin-card-preview';
+      preview.textContent = content.replace(/[#*`>]/g, '').slice(0, 260);
+      applyCharacterHighlights(preview, chat);
+
+      const actions = document.createElement('div');
+      actions.className = 'pin-card-actions';
+
+      const readBtn = makeActionBtn('Đọc đầy đủ', () => {
+        el.pinsList.hidden = true;
+        el.pinsScopeChips.hidden = true;
+        el.pinReaderBox.hidden = false;
+        el.pinReaderTitle.textContent = msg.pinnedTitle || makePinTitleFromContent(content);
+        el.pinReaderContent.innerHTML = renderMarkdown(content);
+        applyCharacterHighlights(el.pinReaderContent, chat);
+      });
+      readBtn.classList.add('continue-btn');
+
+      const goBtn = makeActionBtn('Đi tới', () => jumpToMessage(chat.id, msg.id));
+      const renameBtn = makeActionBtn('Đổi tên', () => {
+        const next = window.prompt('Đặt tên cho mẩu truyện đã ghim:', msg.pinnedTitle || '');
+        if (next && next.trim()) {
+          msg.pinnedTitle = next.trim().slice(0, 80);
+          chat.updatedAt = Date.now();
+          saveJSON(STORAGE_KEYS.chats, chats);
+          renderPinsList();
+          scheduleAutoSyncPush(400);
+        }
+      });
+      const copyBtn = makeActionBtn('Copy', () => copyText(content));
+      const unpinBtn = makeActionBtn('Bỏ ghim', () => {
+        msg.pinned = false;
+        msg.pinnedAt = 0;
+        chat.updatedAt = Date.now();
+        saveJSON(STORAGE_KEYS.chats, chats);
+        updatePinsBadge();
+        renderPinsList();
+        if (chat.id === activeChatId) updateAssistantNode(msg);
+        scheduleAutoSyncPush(400);
+      });
+
+      actions.append(readBtn, goBtn, renameBtn, copyBtn, unpinBtn);
+      card.append(head, preview, actions);
+      el.pinsList.appendChild(card);
+    }
+  }
+
+  function renderQuickCharsTab() {
+    el.quickAutoDetectToggle.checked = settings.autoDetectCharacters !== false;
+    el.quickDialogueToggle.checked = Boolean(settings.highlightDialogue);
+    const hasIgnored = Array.isArray(settings.ignoredCharacters) && settings.ignoredCharacters.length > 0;
+    el.quickResetIgnoredBtn.hidden = !hasIgnored;
+
+    const chat = getActiveChat();
+    const list = getEffectiveCharacterList(chat);
+    el.quickCharsList.innerHTML = '';
+    if (list.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'chat-list-empty';
+      empty.textContent = 'Chưa có nhân vật nào. Hãy để AI viết truyện hoặc thêm tên ở ô trên!';
+      el.quickCharsList.appendChild(empty);
+      return;
+    }
+
+    for (const item of list) {
+      const row = document.createElement('div');
+      row.className = 'char-quick-row';
+
+      const left = document.createElement('div');
+      left.className = 'char-quick-left';
+
+      const picker = document.createElement('input');
+      picker.type = 'color';
+      picker.className = 'char-quick-color';
+      picker.value = item.color || '#38bdf8';
+      picker.title = 'Đổi màu nhân vật';
+      picker.addEventListener('change', () => {
+        if (!Array.isArray(settings.characterHighlights)) settings.characterHighlights = [];
+        const idx = settings.characterHighlights.findIndex((c) => c.name.toLowerCase() === item.name.toLowerCase());
+        if (idx !== -1) settings.characterHighlights[idx].color = picker.value;
+        else settings.characterHighlights.push({ name: item.name, color: picker.value });
+        saveJSON(STORAGE_KEYS.settings, settings);
+        nameEl.style.color = picker.value;
+        renderMessages(false);
+        scheduleAutoSyncPush(600);
+      });
+
+      const info = document.createElement('div');
+      info.style.minWidth = '0';
+      const nameEl = document.createElement('div');
+      nameEl.className = 'char-quick-name';
+      nameEl.style.color = item.color || '#38bdf8';
+      nameEl.textContent = item.name;
+      const metaEl = document.createElement('div');
+      metaEl.className = 'char-quick-meta';
+      metaEl.textContent = item.source === 'manual' ? 'Màu tùy chỉnh' : `Tự nhận diện${item.count ? ` · ${item.count} lần` : ''}`;
+      info.append(nameEl, metaEl);
+      left.append(picker, info);
+
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'chat-item-btn danger';
+      rmBtn.title = item.source === 'manual' ? 'Xóa nhân vật' : 'Ẩn tên nhận nhầm';
+      rmBtn.textContent = '×';
+      rmBtn.style.fontSize = '18px';
+      rmBtn.addEventListener('click', () => {
+        if (item.source === 'manual') {
+          settings.characterHighlights = (settings.characterHighlights || []).filter(
+            (c) => c.name.toLowerCase() !== item.name.toLowerCase()
+          );
+        } else {
+          if (!Array.isArray(settings.ignoredCharacters)) settings.ignoredCharacters = [];
+          if (!settings.ignoredCharacters.includes(item.name.toLowerCase())) {
+            settings.ignoredCharacters.push(item.name.toLowerCase());
+          }
+        }
+        saveJSON(STORAGE_KEYS.settings, settings);
+        renderQuickCharsTab();
+        renderMessages(false);
+        scheduleAutoSyncPush(600);
+      });
+
+      row.append(left, rmBtn);
+      el.quickCharsList.appendChild(row);
+    }
+  }
+
+  function openPinsModal(tab = 'pins') {
+    switchPinsTab(tab);
+    openModal('pinsModal');
   }
 
   function addCharactersFromInput() {
@@ -1850,6 +2356,7 @@
   function renderMessages(scrollToBottom = false) {
     const chat = getActiveChat();
     el.messagesInner.innerHTML = '';
+    updatePinsBadge();
 
     if (!chat || chat.messages.length === 0) {
       const wrap = document.createElement('div');
@@ -1888,7 +2395,7 @@
 
   function buildMessageElement(msg, index) {
     const row = document.createElement('div');
-    row.className = `msg ${msg.role}`;
+    row.className = `msg ${msg.role}${msg.pinned ? ' pinned' : ''}`;
     row.dataset.msgId = msg.id;
 
     if (msg.role === 'user') {
@@ -1928,7 +2435,9 @@
     // Assistant message
     const roleRow = document.createElement('div');
     roleRow.className = 'msg-role-row';
-    roleRow.innerHTML = `<span class="msg-avatar">AI</span><span>${escapeHtml(msg.model || settings.model)}</span>`;
+    roleRow.innerHTML =
+      `<span class="msg-avatar">AI</span><span>${escapeHtml(msg.model || settings.model)}</span>` +
+      (msg.pinned ? `<span class="msg-pinned-badge">📌 Đã ghim</span>` : '');
 
     const body = document.createElement('div');
     body.className = 'msg-assistant-body';
@@ -1986,7 +2495,12 @@
     const actions = document.createElement('div');
     actions.className = 'msg-actions';
     if (!msg.pending) {
-      if (content) actions.appendChild(makeActionBtn('Copy', () => copyText(content)));
+      if (content) {
+        const pinBtn = makeActionBtn(msg.pinned ? '📌 Đã ghim' : '📌 Ghim', () => togglePinMessage(msg.id));
+        if (msg.pinned) pinBtn.classList.add('pinned-btn');
+        actions.appendChild(pinBtn);
+        actions.appendChild(makeActionBtn('Copy', () => copyText(content)));
+      }
       const isLast = index === (getActiveChat()?.messages.length || 0) - 1;
       if (isLast && content && (msg.finishReason === 'length' || msg.finishReason === 'incomplete')) {
         const cb = makeActionBtn('▶ Viết tiếp', () => continueMessage(index));
@@ -2684,10 +3198,12 @@
     draftCharacterHighlights = Array.isArray(settings.characterHighlights)
       ? settings.characterHighlights.map((c) => ({ ...c }))
       : [];
+    el.autoDetectCharsToggle.checked = settings.autoDetectCharacters !== false;
     el.highlightDialogueToggle.checked = Boolean(settings.highlightDialogue);
     el.charNameInput.value = '';
     el.charColorInput.value = CHAR_PALETTE[draftCharacterHighlights.length % CHAR_PALETTE.length];
     renderCharTagsEditor();
+    renderAutoDetectedEditor();
     el.enterToSendToggle.checked = Boolean(settings.enterToSend);
     el.connTestResult.textContent = '';
     el.connTestResult.className = 'conn-result';
@@ -2707,6 +3223,7 @@
     settings.showReasoning = el.reasoningToggle.checked;
     settings.autoContinue = el.autoContinueToggle.checked;
     settings.maxAutoContinues = Math.max(1, Math.min(20, Number(el.maxAutoContinuesInput.value) || 6));
+    settings.autoDetectCharacters = el.autoDetectCharsToggle.checked;
     // If user typed a name and hit Save directly without clicking Thêm, add it too
     if (el.charNameInput.value.trim()) addCharactersFromInput();
     settings.characterHighlights = draftCharacterHighlights.slice();
@@ -2833,6 +3350,7 @@
       else openSecurityModal('lock');
     });
     el.topBalanceBtn.addEventListener('click', openBalanceModal);
+    el.topPinsBtn.addEventListener('click', () => openPinsModal('pins'));
     el.sidebarBalanceBtn.addEventListener('click', () => { closeSidebarMobile(); openBalanceModal(); });
     el.apiStatusPill.addEventListener('click', () => { closeSidebarMobile(); openSettingsModal(); });
     el.bannerSetupBtn.addEventListener('click', openSettingsModal);
@@ -2911,6 +3429,7 @@
         closeModal('modelModal');
         closeModal('balanceModal');
         closeModal('securityModal');
+        closeModal('pinsModal');
         closeSidebarMobile();
       }
     });
@@ -3054,12 +3573,91 @@
       el.tempVal.textContent = el.tempRange.value;
     });
     el.saveSettingsBtn.addEventListener('click', saveSettingsFromModal);
-    el.addCharBtn.addEventListener('click', addCharactersFromInput);
+    el.addCharBtn.addEventListener('click', () => {
+      addCharactersFromInput();
+      renderAutoDetectedEditor();
+    });
     el.charNameInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
         addCharactersFromInput();
+        renderAutoDetectedEditor();
       }
+    });
+    el.resetIgnoredCharsBtn.addEventListener('click', () => {
+      settings.ignoredCharacters = [];
+      saveJSON(STORAGE_KEYS.settings, settings);
+      renderAutoDetectedEditor();
+      renderMessages(false);
+      scheduleAutoSyncPush(600);
+      showToast('Đã hiện lại các tên nhân vật từng ẩn');
+    });
+
+    // Pins & Quick Characters modal controls
+    document.querySelectorAll('[data-pins-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => switchPinsTab(btn.dataset.pinsTab));
+    });
+    el.pinsScopeChips.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-pin-scope]');
+      if (!btn) return;
+      el.pinsScopeChips.querySelectorAll('.chip-btn').forEach((c) => c.classList.remove('active'));
+      btn.classList.add('active');
+      pinsScope = btn.dataset.pinScope;
+      renderPinsList();
+    });
+    el.closePinReaderBtn.addEventListener('click', () => {
+      el.pinReaderBox.hidden = true;
+      el.pinsScopeChips.hidden = false;
+      el.pinsList.hidden = false;
+    });
+    el.quickAutoDetectToggle.addEventListener('change', () => {
+      settings.autoDetectCharacters = el.quickAutoDetectToggle.checked;
+      saveJSON(STORAGE_KEYS.settings, settings);
+      renderQuickCharsTab();
+      renderMessages(false);
+      scheduleAutoSyncPush(600);
+    });
+    el.quickDialogueToggle.addEventListener('change', () => {
+      settings.highlightDialogue = el.quickDialogueToggle.checked;
+      saveJSON(STORAGE_KEYS.settings, settings);
+      renderMessages(false);
+      scheduleAutoSyncPush(600);
+    });
+    const addQuickChar = () => {
+      const raw = (el.quickCharNameInput.value || '').trim();
+      if (!raw) return;
+      if (!Array.isArray(settings.characterHighlights)) settings.characterHighlights = [];
+      const names = raw.split(',').map((s) => s.trim()).filter(Boolean);
+      const picked = el.quickCharColorInput.value || CHAR_PALETTE[0];
+      names.forEach((name, i) => {
+        const clr = names.length === 1
+          ? picked
+          : CHAR_PALETTE[(settings.characterHighlights.length + i) % CHAR_PALETTE.length];
+        const idx = settings.characterHighlights.findIndex((c) => c.name.toLowerCase() === name.toLowerCase());
+        if (idx !== -1) settings.characterHighlights[idx].color = clr;
+        else settings.characterHighlights.push({ name, color: clr });
+      });
+      el.quickCharNameInput.value = '';
+      el.quickCharColorInput.value = CHAR_PALETTE[settings.characterHighlights.length % CHAR_PALETTE.length];
+      saveJSON(STORAGE_KEYS.settings, settings);
+      renderQuickCharsTab();
+      renderMessages(false);
+      scheduleAutoSyncPush(600);
+    };
+    el.quickAddCharBtn.addEventListener('click', addQuickChar);
+    el.quickCharNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addQuickChar();
+      }
+    });
+    el.quickResetIgnoredBtn.addEventListener('click', () => {
+      settings.ignoredCharacters = [];
+      saveJSON(STORAGE_KEYS.settings, settings);
+      renderQuickCharsTab();
+      renderMessages(false);
+      scheduleAutoSyncPush(600);
+      showToast('Đã hiện lại các tên nhân vật từng ẩn');
     });
 
     el.exportDataBtn.addEventListener('click', exportChats);
