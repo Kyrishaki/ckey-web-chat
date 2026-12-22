@@ -127,6 +127,8 @@
   const CHAR_PALETTE = [
     '#f472b6', '#38bdf8', '#34d399', '#fbbf24',
     '#c084fc', '#fb923c', '#2dd4bf', '#f87171',
+    '#a3e635', '#60a5fa', '#e879f9', '#facc15',
+    '#4ade80', '#fb7185', '#22d3ee', '#a78bfa',
   ];
 
   // App state
@@ -267,6 +269,8 @@
     hlContextMenu: $('hlContextMenu'),
     hlCtxLabel: $('hlCtxLabel'),
     hlCtxCopyBtn: $('hlCtxCopyBtn'),
+    hlCtxQuickApplyBtn: $('hlCtxQuickApplyBtn'),
+    hlCtxQuickText: $('hlCtxQuickText'),
     hlCtxSwatches: $('hlCtxSwatches'),
     hlCtxCustomColor: $('hlCtxCustomColor'),
     hlCtxRemoveBtn: $('hlCtxRemoveBtn'),
@@ -1893,6 +1897,88 @@
     ctxSelectedText = '';
   }
 
+  let ctxQuickColor = '#38bdf8';
+
+  function hslToHex(h, s, l) {
+    const sNorm = s / 100;
+    const lNorm = l / 100;
+    const k = (n) => (n + h / 30) % 12;
+    const a = sNorm * Math.min(lNorm, 1 - lNorm);
+    const f = (n) => lNorm - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+    const toHex = (x) => Math.round(255 * x).toString(16).padStart(2, '0');
+    return `#${toHex(f(0))}${toHex(f(8))}${toHex(f(4))}`;
+  }
+
+  function pickRandomUnusedColor() {
+    const used = new Set(
+      (settings.characterHighlights || [])
+        .map((c) => String(c?.color || '').toLowerCase())
+        .filter(Boolean)
+    );
+    const unused = CHAR_PALETTE.filter((c) => !used.has(c.toLowerCase()));
+    if (unused.length > 0) {
+      return unused[Math.floor(Math.random() * unused.length)];
+    }
+    // All 16 palette colors are taken: generate a vibrant unused random hex color
+    for (let i = 0; i < 40; i++) {
+      const h = Math.floor(Math.random() * 360);
+      const s = 72 + Math.floor(Math.random() * 18);
+      const l = 60 + Math.floor(Math.random() * 14);
+      const candidate = hslToHex(h, s, l);
+      if (!used.has(candidate.toLowerCase())) return candidate;
+    }
+    return CHAR_PALETTE[Math.floor(Math.random() * CHAR_PALETTE.length)];
+  }
+
+  function getWordAtPoint(clientX, clientY, allowedContainer) {
+    let node = null;
+    let offset = 0;
+    if (document.caretRangeFromPoint) {
+      const range = document.caretRangeFromPoint(clientX, clientY);
+      if (!range) return '';
+      node = range.startContainer;
+      offset = range.startOffset;
+    } else if (document.caretPositionFromPoint) {
+      const pos = document.caretPositionFromPoint(clientX, clientY);
+      if (!pos) return '';
+      node = pos.offsetNode;
+      offset = pos.offset;
+    } else {
+      return '';
+    }
+    if (!node || node.nodeType !== 3) return '';
+    if (!allowedContainer.contains(node)) return '';
+    if (node.parentElement?.closest('pre, code, a, button')) return '';
+
+    const text = node.nodeValue || '';
+    if (!text.trim()) return '';
+
+    const wordCharRe = /[\p{L}\p{N}_’'-]/u;
+    let start = Math.min(offset, Math.max(0, text.length - 1));
+    if (!wordCharRe.test(text[start]) && start > 0 && wordCharRe.test(text[start - 1])) {
+      start -= 1;
+    }
+    if (!wordCharRe.test(text[start])) return '';
+
+    let left = start;
+    let right = start;
+    while (left > 0 && wordCharRe.test(text[left - 1])) left--;
+    while (right < text.length && wordCharRe.test(text[right])) right++;
+
+    const word = text.slice(left, right).replace(/^['’-]+|['’-]+$/g, '').trim();
+    if (!word || word.length > 60) return '';
+    // Highlight selection visually for instant feedback of which word was picked
+    try {
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.setStart(node, left);
+      range.setEnd(node, right);
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+    } catch {}
+    return word;
+  }
+
   function showHlContextMenu(selectedText, clientX, clientY) {
     const clean = String(selectedText || '').replace(/[\r\n]+/g, ' ').trim();
     if (!clean || clean.length > 60) return;
@@ -1901,16 +1987,24 @@
     const existing = (settings.characterHighlights || []).find(
       (c) => c.name.toLowerCase() === clean.toLowerCase()
     );
+    ctxQuickColor = existing ? existing.color : pickRandomUnusedColor();
 
     el.hlCtxLabel.textContent = clean.length > 22 ? `"${clean.slice(0, 22)}…"` : `"${clean}"`;
-    el.hlCtxCustomColor.value = existing?.color || CHAR_PALETTE[(settings.characterHighlights || []).length % CHAR_PALETTE.length];
+    el.hlCtxCustomColor.value = ctxQuickColor;
+    el.hlCtxQuickApplyBtn.style.setProperty('--qa-c', ctxQuickColor);
+    el.hlCtxQuickText.textContent = existing
+      ? 'Đổi sang màu ngẫu nhiên mới'
+      : 'Tô màu ngẫu nhiên chưa trùng';
     el.hlCtxRemoveBtn.hidden = !existing;
 
     el.hlCtxSwatches.innerHTML = '';
     for (const color of CHAR_PALETTE) {
       const sw = document.createElement('button');
       sw.type = 'button';
-      sw.className = `hl-swatch${existing && existing.color.toLowerCase() === color.toLowerCase() ? ' active' : ''}`;
+      const isActive = existing
+        ? existing.color.toLowerCase() === color.toLowerCase()
+        : ctxQuickColor.toLowerCase() === color.toLowerCase();
+      sw.className = `hl-swatch${isActive ? ' active' : ''}`;
       sw.style.setProperty('--sw-c', color);
       sw.title = `Tô màu ${color}`;
       sw.addEventListener('click', () => {
@@ -1924,7 +2018,7 @@
 
     el.hlContextMenu.hidden = false;
     const menuW = 248;
-    const menuH = el.hlContextMenu.offsetHeight || 118;
+    const menuH = el.hlContextMenu.offsetHeight || 168;
     const left = Math.max(8, Math.min(window.innerWidth - menuW - 8, clientX));
     const top = Math.max(8, Math.min(window.innerHeight - menuH - 8, clientY));
     el.hlContextMenu.style.left = `${left}px`;
@@ -3623,12 +3717,15 @@
       }
     });
 
-    // Right-click & mobile selection highlight menu inside messages / pin reader
+    // Right-click highlight menu: works on selection OR directly on any word (no selection needed!)
     document.addEventListener('contextmenu', (e) => {
       const insideReadable = e.target.closest('.md, .pin-reader-content');
       if (!insideReadable) return;
       const sel = window.getSelection();
-      const text = sel ? sel.toString().replace(/[\r\n]+/g, ' ').trim() : '';
+      let text = sel ? sel.toString().replace(/[\r\n]+/g, ' ').trim() : '';
+      if (!text) {
+        text = getWordAtPoint(e.clientX, e.clientY, insideReadable);
+      }
       if (!text || text.length > 60) return;
       e.preventDefault();
       showHlContextMenu(text, e.clientX, e.clientY);
@@ -3654,6 +3751,17 @@
     el.hlCtxCopyBtn.addEventListener('click', () => {
       if (ctxSelectedText) copyText(ctxSelectedText);
       hideHlContextMenu();
+    });
+    el.hlCtxQuickApplyBtn.addEventListener('click', () => {
+      if (!ctxSelectedText) return;
+      const nameToApply = ctxSelectedText;
+      const existing = (settings.characterHighlights || []).find(
+        (c) => c.name.toLowerCase() === nameToApply.toLowerCase()
+      );
+      const chosen = existing ? pickRandomUnusedColor() : ctxQuickColor;
+      hideHlContextMenu();
+      window.getSelection()?.removeAllRanges();
+      applyHighlightColorForName(nameToApply, chosen);
     });
     el.hlCtxCustomColor.addEventListener('change', () => {
       if (ctxSelectedText) {

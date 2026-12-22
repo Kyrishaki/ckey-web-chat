@@ -1179,6 +1179,36 @@ html[data-theme="light"] .dialogue-hl {
   color: var(--text);
   border-color: var(--accent);
 }
+.hl-ctx-copy:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.hl-ctx-quick-apply {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--qa-c, #38bdf8) 50%, transparent);
+  background: color-mix(in srgb, var(--qa-c, #38bdf8) 14%, transparent);
+  color: var(--qa-c, var(--text));
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: filter 0.14s, transform 0.12s;
+}
+.hl-ctx-quick-apply:hover {
+  filter: brightness(1.12);
+}
+.hl-ctx-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--qa-c, #38bdf8);
+  flex-shrink: 0;
+}
 .hl-ctx-swatches {
   display: grid;
   grid-template-columns: repeat(8, 1fr);
