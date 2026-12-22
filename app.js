@@ -185,6 +185,8 @@
 
   let activeModelFilter = 'all';
   let pendingImages = [];
+  let pendingFiles = []; // { name, kind: 'text'|'video', note, content }
+  let lastPreviewedHtml = '';
   let isStreaming = false;
   let abortController = null;
   let userAborted = false;
@@ -222,6 +224,19 @@
     composerForm: $('composerForm'),
     attachImageBtn: $('attachImageBtn'),
     imageFileInput: $('imageFileInput'),
+    openImageGenBtn: $('openImageGenBtn'),
+    // HTML Live Preview Modal
+    htmlPreviewModal: $('htmlPreviewModal'),
+    htmlPreviewFrame: $('htmlPreviewFrame'),
+    htmlPreviewCopyBtn: $('htmlPreviewCopyBtn'),
+    htmlPreviewDownloadBtn: $('htmlPreviewDownloadBtn'),
+    // Image Generation Modal
+    imageGenModal: $('imageGenModal'),
+    imgGenPromptInput: $('imgGenPromptInput'),
+    imgGenModelInput: $('imgGenModelInput'),
+    imgGenSizeSelect: $('imgGenSizeSelect'),
+    imgGenStatus: $('imgGenStatus'),
+    imgGenSubmitBtn: $('imgGenSubmitBtn'),
     messageInput: $('messageInput'),
     sendBtn: $('sendBtn'),
     quickPromptBtn: $('quickPromptBtn'),
@@ -1572,12 +1587,19 @@
     // Extract fenced code blocks first
     let text = String(rawText).replace(/\r\n/g, '\n');
     text = text.replace(/```([a-zA-Z0-9_+#.-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
-      const cleanLang = escapeHtml((lang || 'text').trim());
-      const cleanCode = escapeHtml(code.replace(/\n$/, ''));
+      const rawLang = (lang || 'text').trim().toLowerCase();
+      const cleanLang = escapeHtml(rawLang);
+      const rawCode = code.replace(/\n$/, '');
+      const cleanCode = escapeHtml(rawCode);
+      const isHtml = rawLang === 'html' || rawLang === 'htm' || /<!doctype html|<html[\s>]/i.test(rawCode);
+      const htmlActions = isHtml
+        ? `<button type="button" class="copy-code-btn preview-html-btn">Xem trước</button>` +
+          `<button type="button" class="copy-code-btn download-html-btn">Tải .html</button>`
+        : '';
       const html =
         `<div class="code-block">` +
         `<div class="code-block-header"><span>${cleanLang}</span>` +
-        `<button type="button" class="copy-code-btn">Copy</button></div>` +
+        `<div class="code-block-actions">${htmlActions}<button type="button" class="copy-code-btn">Copy</button></div></div>` +
         `<pre><code class="code-block-code">${cleanCode}</code></pre>` +
         `</div>`;
       return `\n\u0000BLOCK${blocks.push(html) - 1}\u0000\n`;
@@ -2600,6 +2622,29 @@
       errBox.className = 'msg-error';
       errBox.textContent = msg.error;
       body.appendChild(errBox);
+    } else if (Array.isArray(msg.generatedImages) && msg.generatedImages.length > 0) {
+      if (content) {
+        const md = document.createElement('div');
+        md.className = 'md';
+        md.innerHTML = renderMarkdown(content);
+        body.appendChild(md);
+      }
+      for (const imgSrc of msg.generatedImages) {
+        const wrap = document.createElement('div');
+        wrap.className = 'msg-generated-img-wrap';
+        const im = document.createElement('img');
+        im.src = imgSrc;
+        im.alt = 'Ảnh AI tạo';
+        im.loading = 'lazy';
+        const dlBtn = document.createElement('a');
+        dlBtn.className = 'btn btn-secondary btn-sm';
+        dlBtn.style.alignSelf = 'flex-start';
+        dlBtn.href = imgSrc;
+        dlBtn.download = `ckey-ai-image-${Date.now()}.png`;
+        dlBtn.textContent = 'Tải ảnh về';
+        wrap.append(im, dlBtn);
+        body.appendChild(wrap);
+      }
     } else if (msg.pending && !content && !reasoning) {
       const dots = document.createElement('div');
       dots.className = 'typing-dots';
@@ -2757,7 +2802,7 @@
     }
 
     const text = el.messageInput.value.trim();
-    if (!text && pendingImages.length === 0) return;
+    if (!text && pendingImages.length === 0 && pendingFiles.length === 0) return;
 
     if (!settings.apiKey || !settings.apiKey.trim()) {
       showToast('Vui lòng nhập API Key trước khi gửi');
@@ -2765,17 +2810,29 @@
       return;
     }
 
+    // Build message content including any attached HTML/code files or video metadata
+    const fileSections = [];
+    for (const pf of pendingFiles) {
+      if (pf.kind === 'video') {
+        fileSections.push(`[Video đính kèm: ${pf.name} · ${pf.note}]`);
+      } else if (pf.kind === 'text') {
+        const ext = (pf.name.split('.').pop() || 'txt').toLowerCase();
+        fileSections.push(`File đính kèm: \`${pf.name}\`\n\`\`\`${ext}\n${pf.content}\n\`\`\``);
+      }
+    }
+    const combinedText = [text, ...fileSections].filter(Boolean).join('\n\n');
+
     const chat = ensureActiveChat();
     const userMsg = {
       id: uid(),
       role: 'user',
-      content: text,
+      content: combinedText,
       images: pendingImages.slice(),
       createdAt: Date.now(),
     };
 
     if (chat.messages.length === 0) {
-      chat.title = (text || 'Ảnh đính kèm').replace(/\s+/g, ' ').slice(0, 48);
+      chat.title = (text || pendingFiles[0]?.name || 'Ảnh đính kèm').replace(/\s+/g, ' ').slice(0, 48);
     }
     chat.messages.push(userMsg);
     chat.model = settings.model;
@@ -2783,6 +2840,7 @@
 
     el.messageInput.value = '';
     pendingImages = [];
+    pendingFiles = [];
     renderImagePreviews();
     autoResizeTextarea();
 
@@ -3139,7 +3197,7 @@
   // Image attachment (compressed for localStorage & mobile bandwidth)
   function renderImagePreviews() {
     el.imagePreviewRow.innerHTML = '';
-    el.imagePreviewRow.hidden = pendingImages.length === 0;
+    el.imagePreviewRow.hidden = pendingImages.length === 0 && pendingFiles.length === 0;
     pendingImages.forEach((src, i) => {
       const chip = document.createElement('div');
       chip.className = 'img-preview-chip';
@@ -3156,6 +3214,170 @@
       chip.append(img, rm);
       el.imagePreviewRow.appendChild(chip);
     });
+    pendingFiles.forEach((pf, i) => {
+      const chip = document.createElement('div');
+      chip.className = 'file-preview-chip';
+      const label = document.createElement('span');
+      label.textContent = pf.kind === 'video' ? `🎬 ${pf.name} (${pf.note})` : `📄 ${pf.name}`;
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.textContent = '×';
+      rm.title = 'Gỡ tệp';
+      rm.addEventListener('click', () => {
+        pendingFiles.splice(i, 1);
+        renderImagePreviews();
+      });
+      chip.append(label, rm);
+      el.imagePreviewRow.appendChild(chip);
+    });
+  }
+
+  function extractVideoFrames(file, maxFrames = 6) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const video = document.createElement('video');
+      video.preload = 'metadata';
+      video.muted = true;
+      video.playsInline = true;
+      video.src = url;
+
+      const cleanup = () => URL.revokeObjectURL(url);
+
+      video.onerror = () => {
+        cleanup();
+        reject(new Error('Không đọc được file video này'));
+      };
+
+      video.onloadedmetadata = async () => {
+        try {
+          const duration = Number(video.duration) || 0;
+          const w = video.videoWidth || 640;
+          const h = video.videoHeight || 360;
+          const maxDim = 960;
+          const ratio = Math.min(1, maxDim / Math.max(w, h));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(w * ratio);
+          canvas.height = Math.round(h * ratio);
+          const ctx = canvas.getContext('2d');
+
+          const count = duration > 0 ? Math.min(maxFrames, Math.max(2, Math.ceil(duration / 3))) : 1;
+          const frames = [];
+          const timestamps = [];
+
+          for (let i = 0; i < count; i++) {
+            const t = count === 1 ? 0 : (duration * (i + 0.5)) / count;
+            await new Promise((resSeek) => {
+              video.onseeked = () => resSeek();
+              video.currentTime = Math.min(t, Math.max(0, duration - 0.05));
+            });
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            frames.push(canvas.toDataURL('image/jpeg', 0.76));
+            timestamps.push(`${t.toFixed(1)}s`);
+          }
+          cleanup();
+          resolve({
+            frames,
+            note: `${duration.toFixed(1)}s · ${w}×${h} · ${frames.length} khung (${timestamps.join(', ')})`,
+          });
+        } catch (err) {
+          cleanup();
+          reject(err);
+        }
+      };
+    });
+  }
+
+  function downloadHtmlFile(htmlCode, filename = 'edited-page.html') {
+    const blob = new Blob([htmlCode], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function openHtmlPreviewModal(htmlCode) {
+    lastPreviewedHtml = htmlCode;
+    el.htmlPreviewFrame.srcdoc = htmlCode;
+    openModal('htmlPreviewModal');
+  }
+
+  async function generateImageWithAI() {
+    const prompt = (el.imgGenPromptInput.value || '').trim();
+    const model = (el.imgGenModelInput.value || 'gpt-image-1').trim();
+    const size = el.imgGenSizeSelect.value || '1024x1024';
+
+    if (!prompt) {
+      el.imgGenStatus.textContent = 'Hãy nhập mô tả ảnh muốn tạo.';
+      el.imgGenStatus.className = 'conn-result err';
+      return;
+    }
+    if (!settings.apiKey || !settings.apiKey.trim()) {
+      el.imgGenStatus.textContent = 'Chưa cấu hình API Key.';
+      el.imgGenStatus.className = 'conn-result err';
+      return;
+    }
+
+    el.imgGenSubmitBtn.disabled = true;
+    el.imgGenStatus.textContent = 'Đang tạo ảnh...';
+    el.imgGenStatus.className = 'conn-result';
+
+    const baseUrl = normalizeBaseUrl(settings.baseUrl);
+    try {
+      const res = await fetch(`${baseUrl}/images/generations`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${settings.apiKey.trim()}`,
+        },
+        body: JSON.stringify({ model, prompt, n: 1, size }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(json?.error?.message || json?.message || `HTTP ${res.status}`);
+      }
+      const images = (Array.isArray(json?.data) ? json.data : [])
+        .map((item) => {
+          if (item.b64_json) return `data:image/png;base64,${item.b64_json}`;
+          if (item.url) return item.url;
+          return '';
+        })
+        .filter(Boolean);
+      if (images.length === 0) {
+        throw new Error('API không trả về ảnh nào.');
+      }
+
+      const chat = ensureActiveChat();
+      chat.messages.push({
+        id: uid(),
+        role: 'user',
+        content: `🎨 Tạo ảnh: ${prompt}`,
+        createdAt: Date.now(),
+      });
+      chat.messages.push({
+        id: uid(),
+        role: 'assistant',
+        model,
+        content: `Đã tạo ảnh theo mô tả: *${prompt}* (${size})`,
+        generatedImages: images,
+        pending: false,
+        createdAt: Date.now(),
+      });
+      chat.updatedAt = Date.now();
+      saveJSON(STORAGE_KEYS.chats, chats);
+      renderChatList();
+      renderMessages(true);
+      closeModal('imageGenModal');
+      el.imgGenPromptInput.value = '';
+      showToast('Đã tạo ảnh xong!');
+      scheduleAutoSyncPush(600);
+    } catch (err) {
+      el.imgGenStatus.textContent = `Lỗi tạo ảnh: ${err.message}`;
+      el.imgGenStatus.className = 'conn-result err';
+    } finally {
+      el.imgGenSubmitBtn.disabled = false;
+    }
   }
 
   function compressImageFile(file) {
@@ -3522,19 +3744,65 @@
 
     el.attachImageBtn.addEventListener('click', () => el.imageFileInput.click());
     el.imageFileInput.addEventListener('change', async (e) => {
-      const files = Array.from(e.target.files || []).slice(0, 4);
+      const files = Array.from(e.target.files || []).slice(0, 5);
       for (const f of files) {
         try {
-          const dataUrl = await compressImageFile(f);
-          pendingImages.push(dataUrl);
-        } catch {}
+          if (f.type.startsWith('video/')) {
+            showToast(`Đang tách khung hình từ video "${f.name}"...`);
+            const { frames, note } = await extractVideoFrames(f, 6);
+            for (const fr of frames) pendingImages.push(fr);
+            pendingFiles.push({ name: f.name, kind: 'video', note, content: '' });
+            showToast(`Đã lấy ${frames.length} khung hình từ video`);
+          } else if (f.type.startsWith('image/')) {
+            const dataUrl = await compressImageFile(f);
+            pendingImages.push(dataUrl);
+          } else {
+            const text = await f.text();
+            pendingFiles.push({
+              name: f.name,
+              kind: 'text',
+              note: `${Math.round(text.length / 1024)}KB`,
+              content: text.slice(0, 120000),
+            });
+            showToast(`Đã đính kèm file "${f.name}"`);
+          }
+        } catch (err) {
+          showToast(err.message || `Không đọc được file "${f.name}"`);
+        }
       }
       renderImagePreviews();
       e.target.value = '';
     });
 
-    // Delegate copy-code clicks
+    el.openImageGenBtn.addEventListener('click', () => {
+      el.imgGenStatus.textContent = '';
+      el.imgGenStatus.className = 'conn-result';
+      openModal('imageGenModal');
+      setTimeout(() => el.imgGenPromptInput.focus(), 60);
+    });
+    el.imgGenSubmitBtn.addEventListener('click', generateImageWithAI);
+    el.htmlPreviewCopyBtn.addEventListener('click', () => {
+      if (lastPreviewedHtml) copyText(lastPreviewedHtml);
+    });
+    el.htmlPreviewDownloadBtn.addEventListener('click', () => {
+      if (lastPreviewedHtml) downloadHtmlFile(lastPreviewedHtml);
+    });
+
+    // Delegate code block actions (Copy, HTML Live Preview, Download .html)
     el.messagesInner.addEventListener('click', (e) => {
+      const previewBtn = e.target.closest('.preview-html-btn');
+      if (previewBtn) {
+        const code = previewBtn.closest('.code-block')?.querySelector('code')?.textContent || '';
+        openHtmlPreviewModal(code);
+        return;
+      }
+      const dlBtn = e.target.closest('.download-html-btn');
+      if (dlBtn) {
+        const code = dlBtn.closest('.code-block')?.querySelector('code')?.textContent || '';
+        downloadHtmlFile(code);
+        showToast('Đã tải file HTML');
+        return;
+      }
       const copyBtn = e.target.closest('.copy-code-btn');
       if (copyBtn) {
         const code = copyBtn.closest('.code-block')?.querySelector('code')?.textContent || '';
@@ -3565,6 +3833,8 @@
         closeModal('balanceModal');
         closeModal('securityModal');
         closeModal('pinsModal');
+        closeModal('htmlPreviewModal');
+        closeModal('imageGenModal');
         hideHlContextMenu();
         closeSidebarMobile();
       }

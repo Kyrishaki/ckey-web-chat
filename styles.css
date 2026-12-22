@@ -1709,6 +1709,58 @@ html[data-theme="light"] .dialogue-hl {
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
 }
+.code-block-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.html-preview-frame {
+  width: 100%;
+  flex: 1;
+  min-height: 420px;
+  border: none;
+  background: #fff;
+}
+.file-preview-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  font-size: 12px;
+  color: var(--text);
+  max-width: 240px;
+}
+.file-preview-chip span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-preview-chip button {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+}
+.file-preview-chip button:hover {
+  color: var(--danger);
+}
+.msg-generated-img-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 6px 0 8px;
+}
+.msg-generated-img-wrap img {
+  max-width: min(100%, 420px);
+  border-radius: 12px;
+  border: 1px solid var(--border);
+}
 .code-block pre {
   margin: 0;
   padding: 12px 14px;
