@@ -67,6 +67,7 @@
     autoContinue: true,
     maxAutoContinues: 6,
     characterHighlights: [],
+    customPinTags: [],
     highlightDialogue: false,
     stream: true,
     showReasoning: true,
@@ -249,6 +250,7 @@
     topPinsCount: $('topPinsCount'),
     pinsModal: $('pinsModal'),
     pinsScopeChips: $('pinsScopeChips'),
+    pinsTagFilterChips: $('pinsTagFilterChips'),
     pinsList: $('pinsList'),
     pinReaderBox: $('pinReaderBox'),
     pinReaderTitle: $('pinReaderTitle'),
@@ -1717,7 +1719,115 @@
   }
 
   let pinsScope = 'current'; // 'current' | 'all'
+  let pinsTagFilter = 'all';
+  let openTagPickerMsgId = '';
   let ctxSelectedText = '';
+
+  const DEFAULT_PIN_TAGS = [
+    { name: 'Chính truyện', color: '#38bdf8' },
+    { name: 'Ngoại truyện', color: '#c084fc' },
+    { name: 'Hậu truyện', color: '#34d399' },
+    { name: 'Quan trọng', color: '#fbbf24' },
+    { name: 'Hài hước', color: '#f472b6' },
+    { name: 'Cảnh hay', color: '#fb923c' },
+  ];
+
+  function getAvailablePinTags() {
+    const map = new Map();
+    for (const t of DEFAULT_PIN_TAGS) map.set(t.name.toLowerCase(), t);
+    const custom = Array.isArray(settings.customPinTags) ? settings.customPinTags : [];
+    for (const t of custom) {
+      if (t && t.name && t.name.trim()) {
+        map.set(t.name.trim().toLowerCase(), {
+          name: t.name.trim(),
+          color: t.color || CHAR_PALETTE[map.size % CHAR_PALETTE.length],
+        });
+      }
+    }
+    // Also include any tags already used on pinned messages so none go missing
+    for (const c of chats) {
+      for (const m of c.messages || []) {
+        if (!Array.isArray(m.pinnedTags)) continue;
+        for (const tagName of m.pinnedTags) {
+          const clean = String(tagName || '').trim();
+          if (clean && !map.has(clean.toLowerCase())) {
+            map.set(clean.toLowerCase(), { name: clean, color: CHAR_PALETTE[map.size % CHAR_PALETTE.length] });
+          }
+        }
+      }
+    }
+    return Array.from(map.values());
+  }
+
+  function getPinTagColor(tagName) {
+    const lower = String(tagName || '').trim().toLowerCase();
+    const found = getAvailablePinTags().find((t) => t.name.toLowerCase() === lower);
+    return found ? found.color : '#38bdf8';
+  }
+
+  function togglePinTagOnMessage(chat, msg, tagName) {
+    const clean = String(tagName || '').trim();
+    if (!clean) return;
+    if (!Array.isArray(msg.pinnedTags)) msg.pinnedTags = [];
+    const idx = msg.pinnedTags.findIndex((t) => String(t).toLowerCase() === clean.toLowerCase());
+    if (idx !== -1) {
+      msg.pinnedTags.splice(idx, 1);
+    } else {
+      msg.pinnedTags.push(clean);
+    }
+    chat.updatedAt = Date.now();
+    saveJSON(STORAGE_KEYS.chats, chats);
+    if (chat.id === activeChatId) updateAssistantNode(msg);
+    renderPinsTagFilters();
+    renderPinsList();
+    scheduleAutoSyncPush(400);
+  }
+
+  function addCustomPinTag(rawName) {
+    const clean = String(rawName || '').trim().slice(0, 28);
+    if (!clean) return null;
+    if (!Array.isArray(settings.customPinTags)) settings.customPinTags = [];
+    const all = getAvailablePinTags();
+    const existing = all.find((t) => t.name.toLowerCase() === clean.toLowerCase());
+    if (existing) return existing.name;
+    const color = CHAR_PALETTE[all.length % CHAR_PALETTE.length];
+    settings.customPinTags.push({ name: clean, color });
+    saveJSON(STORAGE_KEYS.settings, settings);
+    scheduleAutoSyncPush(500);
+    return clean;
+  }
+
+  function renderPinsTagFilters() {
+    if (!el.pinsTagFilterChips) return;
+    const tags = getAvailablePinTags();
+    el.pinsTagFilterChips.innerHTML = '';
+
+    const allChip = document.createElement('button');
+    allChip.type = 'button';
+    allChip.className = `pin-tag-filter-chip${pinsTagFilter === 'all' ? ' active' : ''}`;
+    allChip.textContent = 'Tất cả tag';
+    allChip.addEventListener('click', () => {
+      pinsTagFilter = 'all';
+      renderPinsTagFilters();
+      renderPinsList();
+    });
+    el.pinsTagFilterChips.appendChild(allChip);
+
+    for (const tag of tags) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      const isActive = pinsTagFilter.toLowerCase() === tag.name.toLowerCase();
+      chip.className = `pin-tag-filter-chip${isActive ? ' active' : ''}`;
+      chip.style.setProperty('--pt-c', tag.color);
+      chip.textContent = tag.name;
+      chip.addEventListener('click', () => {
+        pinsTagFilter = isActive ? 'all' : tag.name;
+        renderPinsTagFilters();
+        renderPinsList();
+      });
+      el.pinsTagFilterChips.appendChild(chip);
+    }
+  }
 
   function getEffectiveCharacterList() {
     return Array.isArray(settings.characterHighlights)
@@ -2023,6 +2133,8 @@
       el.pinReaderBox.hidden = true;
       el.pinsList.hidden = false;
       el.pinsScopeChips.hidden = false;
+      if (el.pinsTagFilterChips) el.pinsTagFilterChips.hidden = false;
+      renderPinsTagFilters();
       renderPinsList();
     } else {
       renderQuickCharsTab();
@@ -2030,17 +2142,28 @@
   }
 
   function renderPinsList() {
-    const items = getAllPinnedItems(pinsScope);
+    const rawItems = getAllPinnedItems(pinsScope);
+    const items = pinsTagFilter === 'all'
+      ? rawItems
+      : rawItems.filter(({ msg }) =>
+          Array.isArray(msg.pinnedTags) &&
+          msg.pinnedTags.some((t) => String(t).toLowerCase() === pinsTagFilter.toLowerCase())
+        );
+
     el.pinsList.innerHTML = '';
     if (items.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'chat-list-empty';
-      empty.textContent = pinsScope === 'current'
+      empty.textContent = pinsTagFilter !== 'all'
+        ? `Chưa có mẩu truyện nào gắn tag "${pinsTagFilter}".`
+        : pinsScope === 'current'
         ? 'Chưa có mẩu truyện nào được ghim trong hội thoại này. Nhấn nút "📌 Ghim" dưới tin nhắn của AI để lưu lại!'
         : 'Bạn chưa ghim mẩu truyện nào.';
       el.pinsList.appendChild(empty);
       return;
     }
+
+    const availableTags = getAvailablePinTags();
 
     for (const { chat, msg } of items) {
       const { content } = extractThinkTags(msg.content, msg.reasoning);
@@ -2059,10 +2182,22 @@
       titleWrap.append(title, meta);
       head.appendChild(titleWrap);
 
+      // Attached tag badges
+      const msgTags = Array.isArray(msg.pinnedTags) ? msg.pinnedTags : [];
+      const tagsRow = document.createElement('div');
+      tagsRow.className = 'pin-tags-row';
+      for (const tName of msgTags) {
+        const badge = document.createElement('span');
+        badge.className = 'pin-tag-badge';
+        badge.style.setProperty('--pt-c', getPinTagColor(tName));
+        badge.textContent = tName;
+        tagsRow.appendChild(badge);
+      }
+
       const preview = document.createElement('div');
       preview.className = 'pin-card-preview';
       preview.textContent = content.replace(/[#*`>]/g, '').slice(0, 260);
-      applyCharacterHighlights(preview, chat);
+      applyCharacterHighlights(preview);
 
       const actions = document.createElement('div');
       actions.className = 'pin-card-actions';
@@ -2070,6 +2205,7 @@
       const readBtn = makeActionBtn('Đọc đầy đủ', () => {
         el.pinsList.hidden = true;
         el.pinsScopeChips.hidden = true;
+        if (el.pinsTagFilterChips) el.pinsTagFilterChips.hidden = true;
         el.pinReaderBox.hidden = false;
         el.pinReaderTitle.textContent = msg.pinnedTitle || makePinTitleFromContent(content);
         el.pinReaderContent.dataset.rawContent = content;
@@ -2077,6 +2213,11 @@
         applyCharacterHighlights(el.pinReaderContent);
       });
       readBtn.classList.add('continue-btn');
+
+      const tagBtn = makeActionBtn(openTagPickerMsgId === msg.id ? 'Đóng tag' : '+ Tag', () => {
+        openTagPickerMsgId = openTagPickerMsgId === msg.id ? '' : msg.id;
+        renderPinsList();
+      });
 
       const goBtn = makeActionBtn('Đi tới', () => jumpToMessage(chat.id, msg.id));
       const renameBtn = makeActionBtn('Đổi tên', () => {
@@ -2101,8 +2242,56 @@
         scheduleAutoSyncPush(400);
       });
 
-      actions.append(readBtn, goBtn, renameBtn, copyBtn, unpinBtn);
-      card.append(head, preview, actions);
+      actions.append(readBtn, tagBtn, goBtn, renameBtn, copyBtn, unpinBtn);
+      card.append(head);
+      if (msgTags.length > 0) card.appendChild(tagsRow);
+      card.append(preview, actions);
+
+      // Inline Tag Picker when toggled
+      if (openTagPickerMsgId === msg.id) {
+        const picker = document.createElement('div');
+        picker.className = 'pin-tag-picker';
+
+        const chips = document.createElement('div');
+        chips.className = 'pin-tag-picker-chips';
+        for (const tag of availableTags) {
+          const opt = document.createElement('button');
+          opt.type = 'button';
+          const selected = msgTags.some((t) => String(t).toLowerCase() === tag.name.toLowerCase());
+          opt.className = `pin-tag-opt${selected ? ' selected' : ''}`;
+          opt.style.setProperty('--pt-c', tag.color);
+          opt.textContent = selected ? `✓ ${tag.name}` : tag.name;
+          opt.addEventListener('click', () => togglePinTagOnMessage(chat, msg, tag.name));
+          chips.appendChild(opt);
+        }
+
+        const newRow = document.createElement('div');
+        newRow.className = 'pin-tag-new-row';
+        const newInput = document.createElement('input');
+        newInput.type = 'text';
+        newInput.placeholder = 'Tạo tag mới (vd: Flashback, Hồi ức)...';
+        const addBtn = document.createElement('button');
+        addBtn.type = 'button';
+        addBtn.className = 'btn btn-secondary btn-sm';
+        addBtn.textContent = 'Thêm';
+        const createAndAttach = () => {
+          const addedName = addCustomPinTag(newInput.value);
+          if (!addedName) return;
+          newInput.value = '';
+          togglePinTagOnMessage(chat, msg, addedName);
+        };
+        addBtn.addEventListener('click', createAndAttach);
+        newInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            createAndAttach();
+          }
+        });
+        newRow.append(newInput, addBtn);
+        picker.append(chips, newRow);
+        card.appendChild(picker);
+      }
+
       el.pinsList.appendChild(card);
     }
   }
@@ -2271,9 +2460,14 @@
     // Assistant message
     const roleRow = document.createElement('div');
     roleRow.className = 'msg-role-row';
+    const pinnedTagsHtml = msg.pinned && Array.isArray(msg.pinnedTags) && msg.pinnedTags.length > 0
+      ? `<span class="msg-pinned-tags">${msg.pinnedTags
+          .map((t) => `<span class="pin-tag-badge" style="--pt-c:${escapeHtml(getPinTagColor(t))}">${escapeHtml(t)}</span>`)
+          .join('')}</span>`
+      : '';
     roleRow.innerHTML =
       `<span class="msg-avatar">AI</span><span>${escapeHtml(msg.model || settings.model)}</span>` +
-      (msg.pinned ? `<span class="msg-pinned-badge">📌 Đã ghim</span>` : '');
+      (msg.pinned ? `${pinnedTagsHtml}<span class="msg-pinned-badge">📌 Đã ghim</span>` : '');
 
     const body = document.createElement('div');
     body.className = 'msg-assistant-body';
@@ -3486,6 +3680,7 @@
     el.closePinReaderBtn.addEventListener('click', () => {
       el.pinReaderBox.hidden = true;
       el.pinsScopeChips.hidden = false;
+      if (el.pinsTagFilterChips) el.pinsTagFilterChips.hidden = false;
       el.pinsList.hidden = false;
     });
     el.quickDialogueToggle.addEventListener('change', () => {
