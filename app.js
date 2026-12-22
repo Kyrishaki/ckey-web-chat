@@ -74,6 +74,7 @@
     memoryNotes: '',
     promptFirstMode: true,
     promptFirstDefaultV25: true,
+    maxContextMessages: 24,
     characterHighlights: [],
     customPinTags: [],
     highlightDialogue: false,
@@ -2860,57 +2861,87 @@
 
   // Send / Streaming logic
   function buildApiMessages(chat, promptFirstTurn = false) {
-    // ULTRA-LIGHTWEIGHT MODE for Prompt-First turns:
-    // Never resend the entire 40k-token story history or cross-chat memory just to edit a System Prompt!
-    if (promptFirstTurn) {
-      const currentPrompt = (settings.systemPrompt || '').trim() || '(Chưa có System Prompt)';
-      const validMsgs = (chat?.messages || []).filter((m) => !m.pending && !m.error && m.content);
-      const lastUser = [...validMsgs].reverse().find((m) => m.role === 'user');
-      const userReq = lastUser ? String(lastUser.content).trim() : '';
+    const apiMsgs = [];
 
-      return [
-        {
-          role: 'system',
-          content:
-            `Bạn là chuyên gia chỉnh sửa System Prompt. TUYỆT ĐỐI KHÔNG viết truyện dài ở lượt này.\n` +
-            `System Prompt hiện tại của người dùng:\n"""\n${currentPrompt}\n"""\n\n` +
-            `Hãy trả lời THẬT NGẮN GỌN theo đúng 3 mục:\n` +
-            `1. Tóm tắt 2–3 ý thay đổi giọng văn / cách viết người dùng vừa yêu cầu.\n` +
-            `2. Viết lại bản System Prompt hoàn chỉnh mới trong khối code \`\`\`prompt ... \`\`\`.\n` +
-            `3. Hỏi 1 câu ngắn: "Bạn duyệt prompt này để tôi bắt đầu viết nhé?"`,
-        },
-        {
-          role: 'user',
-          content:
-            `${userReq}\n\n` +
-            `[LƯU Ý: Chỉ cập nhật System Prompt trong khối \`\`\`prompt ... \`\`\` và hỏi tôi duyệt. KHÔNG viết truyện ngay ở lượt này.]`,
-        },
-      ];
+    // FAST & CHEAP PATH for Prompt-First turns:
+    // NEVER send 400k+ tokens of old story history or old images/video frames just to tweak a prompt!
+    if (promptFirstTurn) {
+      const currentSys = (settings.systemPrompt || '').trim() || '(Chưa đặt System Prompt)';
+      apiMsgs.push({
+        role: 'system',
+        content:
+          `[CHỈ THỊ BẮT BUỘC — CHƯA ĐƯỢC VIẾT TRUYỆN]\n` +
+          `TUYỆT ĐỐI KHÔNG viết chương truyện, KHÔNG viết cảnh truyện, KHÔNG viết đoạn văn sáng tác dài trong lượt này.\n` +
+          `Bạn CHỈ được làm đúng 3 việc thật ngắn gọn:\n` +
+          `1. Xác nhận ngắn gọn ý muốn / giọng văn / hướng nội dung người dùng vừa nói (2–3 gạch đầu dòng).\n` +
+          `2. Dựa trên System Prompt hiện tại bên dưới, viết lại bản System Prompt hoàn chỉnh mới đặt trong khối code \`\`\`prompt ... \`\`\`.\n` +
+          `3. Hỏi lại 1 câu ngắn để người dùng duyệt trước khi viết.\n\n` +
+          `=== SYSTEM PROMPT HIỆN TẠI ===\n${currentSys}`,
+      });
+
+      // Only include up to 4 most recent text-only messages (truncated) so input stays ~1K-2K tokens (~50 VND)
+      const valid = (chat.messages || []).filter((m) => !m.pending && !m.error);
+      const recent = valid.slice(-4);
+      recent.forEach((m, idx) => {
+        const isLast = idx === recent.length - 1;
+        const limit = isLast ? 3000 : 800;
+        let txt = String(m.content || '');
+        if (txt.length > limit) txt = txt.slice(0, limit) + '\n...(đã rút gọn để tiết kiệm token)...';
+        if (isLast && m.role === 'user') {
+          txt += `\n\n---\n[LƯU Ý HỆ THỐNG: ĐỪNG viết truyện ngay! Chỉ xác nhận ngắn gọn, đưa System Prompt mới trong khối \`\`\`prompt ... \`\`\`, và hỏi tôi duyệt trước.]`;
+        }
+        apiMsgs.push({ role: m.role, content: txt });
+      });
+      return apiMsgs;
     }
 
-    const apiMsgs = [];
+    // NORMAL CHAT PATH:
+    // Keep messages[0] (system prompt) STABLE so CKEY/DeepSeek prefix cache hits (300 VND/1M instead of 11.500 VND/1M!)
     const sysParts = [];
     if (settings.systemPrompt && settings.systemPrompt.trim()) {
       sysParts.push(settings.systemPrompt.trim());
     }
-    const memText = buildCrossChatMemoryText(chat);
-    if (memText) sysParts.push(memText);
+    // Pin cross-chat memory snapshot once per chat so it never busts prefix cache on subsequent turns
+    if (settings.crossChatMemory !== false) {
+      if (typeof chat._cachedMemorySnapshot !== 'string') {
+        chat._cachedMemorySnapshot = buildCrossChatMemoryText(chat);
+      }
+      if (chat._cachedMemorySnapshot) sysParts.push(chat._cachedMemorySnapshot);
+    }
     if (sysParts.length > 0) {
       apiMsgs.push({ role: 'system', content: sysParts.join('\n\n') });
     }
-    for (const m of chat.messages) {
-      if (m.pending || m.error) continue;
+
+    const validMsgs = (chat.messages || []).filter((m) => !m.pending && !m.error);
+    const maxCtx = Number(settings.maxContextMessages) || 0;
+    const windowMsgs = maxCtx > 0 && validMsgs.length > maxCtx
+      ? validMsgs.slice(-maxCtx)
+      : validMsgs;
+
+    // Only attach raw images/video frames on the LATEST user message so old video frames aren't re-billed forever!
+    let lastUserIdx = -1;
+    for (let i = windowMsgs.length - 1; i >= 0; i--) {
+      if (windowMsgs[i].role === 'user') { lastUserIdx = i; break; }
+    }
+
+    windowMsgs.forEach((m, i) => {
       if (m.role === 'user' && Array.isArray(m.images) && m.images.length > 0) {
-        const parts = [];
-        if (m.content) parts.push({ type: 'text', text: m.content });
-        for (const img of m.images) {
-          parts.push({ type: 'image_url', image_url: { url: img } });
+        if (i === lastUserIdx) {
+          const parts = [];
+          if (m.content) parts.push({ type: 'text', text: m.content });
+          for (const img of m.images) {
+            parts.push({ type: 'image_url', image_url: { url: img } });
+          }
+          apiMsgs.push({ role: 'user', content: parts });
+        } else {
+          const note = `[Đã gửi ${m.images.length} ảnh/khung hình video ở lượt này]`;
+          apiMsgs.push({ role: 'user', content: [m.content, note].filter(Boolean).join('\n') });
         }
-        apiMsgs.push({ role: 'user', content: parts });
       } else {
         apiMsgs.push({ role: m.role, content: m.content || '' });
       }
-    }
+    });
+
     return apiMsgs;
   }
 
@@ -3168,7 +3199,7 @@
       };
       // Hard token cap during Prompt-First turns so the model can never burn money dumping a long story
       if (promptFirstTurn) {
-        payload.max_tokens = 900;
+        payload.max_tokens = 1200;
       } else if (Number.isFinite(configuredMaxTokens) && configuredMaxTokens > 0) {
         payload.max_tokens = configuredMaxTokens;
       }
