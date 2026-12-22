@@ -4003,8 +4003,14 @@
 
     // Balance modal controls
     el.setBalanceBtn.addEventListener('click', () => {
-      const raw = Number(el.manualBalanceInput.value);
-      if (Number.isNaN(raw) || raw < 0) {
+      // Strip Vietnamese currency units & thousands separators (e.g. "9.999đ", "100.000 VND", "50,000")
+      const digits = String(el.manualBalanceInput.value || '').replace(/[^\d]/g, '');
+      if (!digits) {
+        showToast('Vui lòng nhập số dư hợp lệ (vd: 9.999 hoặc 50000)');
+        return;
+      }
+      const raw = Number(digits);
+      if (!Number.isFinite(raw) || raw < 0) {
         showToast('Vui lòng nhập số dư hợp lệ (>= 0)');
         return;
       }
@@ -4013,8 +4019,10 @@
       wallet.mode = 'manual';
       wallet.lastSyncedAt = Date.now();
       saveJSON(STORAGE_KEYS.wallet, wallet);
+      el.manualBalanceInput.value = raw.toLocaleString('vi-VN');
       updateBalanceUI();
       showToast(`Đã cập nhật số dư: ${formatVnd(raw)}`);
+      scheduleAutoSyncPush(600);
     });
     el.resetUsageStatsBtn.addEventListener('click', () => {
       if (!window.confirm('Reset bộ đếm chi phí hôm nay, tổng đã tiêu và số request?')) return;
