@@ -70,6 +70,7 @@
     maxAutoContinues: 6,
     crossChatMemory: true,
     memoryNotes: '',
+    promptFirstMode: false,
     characterHighlights: [],
     customPinTags: [],
     highlightDialogue: false,
@@ -242,6 +243,7 @@
     messageInput: $('messageInput'),
     sendBtn: $('sendBtn'),
     quickPromptBtn: $('quickPromptBtn'),
+    promptFirstToggleBtn: $('promptFirstToggleBtn'),
     // Settings modal
     settingsModal: $('settingsModal'),
     baseUrlInput: $('baseUrlInput'),
@@ -1112,6 +1114,14 @@
       : 'AI';
 
     updateBalanceUI();
+    updatePromptFirstUI();
+  }
+
+  function updatePromptFirstUI() {
+    if (!el.promptFirstToggleBtn) return;
+    const on = Boolean(settings.promptFirstMode);
+    el.promptFirstToggleBtn.classList.toggle('active', on);
+    el.promptFirstToggleBtn.textContent = on ? 'Chốt ý trước: BẬT' : 'Chốt ý trước: Tắt';
   }
 
   // Wallet & CKEY VND Cost Tracking
@@ -1230,6 +1240,14 @@
     }
     saveJSON(STORAGE_KEYS.wallet, wallet);
     updateBalanceUI();
+    updatePromptFirstUI();
+  }
+
+  function updatePromptFirstUI() {
+    if (!el.promptFirstToggleBtn) return;
+    const on = Boolean(settings.promptFirstMode);
+    el.promptFirstToggleBtn.classList.toggle('active', on);
+    el.promptFirstToggleBtn.textContent = on ? 'Chốt ý trước: BẬT' : 'Chốt ý trước: Tắt';
   }
 
   function renderModelPricingCard() {
@@ -1596,9 +1614,12 @@
       const rawCode = code.replace(/\n$/, '');
       const cleanCode = escapeHtml(rawCode);
       const isHtml = rawLang === 'html' || rawLang === 'htm' || /<!doctype html|<html[\s>]/i.test(rawCode);
+      const isPrompt = rawLang === 'prompt' || rawLang === 'system-prompt';
       const htmlActions = isHtml
         ? `<button type="button" class="copy-code-btn preview-html-btn">Xem trước</button>` +
           `<button type="button" class="copy-code-btn download-html-btn">Tải .html</button>`
+        : isPrompt
+        ? `<button type="button" class="copy-code-btn apply-prompt-btn">✓ Áp dụng Prompt</button>`
         : '';
       const html =
         `<div class="code-block">` +
@@ -2822,6 +2843,16 @@
     }
     const memText = buildCrossChatMemoryText(chat);
     if (memText) sysParts.push(memText);
+    if (settings.promptFirstMode) {
+      sysParts.push(
+        `=== CHẾ ĐỘ CHỐT GIỌNG VĂN & CHỈNH PROMPT TRƯỚC (TIẾT KIỆM TOKEN) ===\n` +
+        `Người dùng ĐANG ĐIỀU CHỈNH giọng văn, cách viết hoặc hướng nội dung. TUYỆT ĐỐI CHƯA VIẾT truyện dài hay nội dung chính lúc này.\n` +
+        `Hãy trả lời THẬT NGẮN GỌN (dưới 180 từ) theo đúng 3 mục:\n` +
+        `1. Tóm tắt ngắn gọn thay đổi giọng văn / cách viết theo ý người dùng.\n` +
+        `2. Đưa ra bản System Prompt hoàn chỉnh mới trong khối code \`\`\`prompt ... \`\`\` (giữ lại các quy tắc tốt cũ + bổ sung điều chỉnh mới).\n` +
+        `3. Hỏi lại 1 câu ngắn: "Bạn duyệt prompt này để tôi bắt đầu viết nhé?"`
+      );
+    }
     if (sysParts.length > 0) {
       apiMsgs.push({ role: 'system', content: sysParts.join('\n\n') });
     }
@@ -3800,6 +3831,16 @@
       openSettingsModal();
       setTimeout(() => el.systemPromptInput.focus(), 60);
     });
+    el.promptFirstToggleBtn.addEventListener('click', () => {
+      settings.promptFirstMode = !settings.promptFirstMode;
+      saveJSON(STORAGE_KEYS.settings, settings);
+      updatePromptFirstUI();
+      showToast(
+        settings.promptFirstMode
+          ? 'Đã BẬT: AI sẽ chốt giọng văn & chỉnh Prompt trước, chưa viết dài'
+          : 'Đã TẮT: AI viết bình thường theo Prompt đã lưu'
+      );
+    });
 
     el.themeToggleBtn.addEventListener('click', () => {
       settings.theme = settings.theme === 'light' ? 'dark' : 'light';
@@ -3875,8 +3916,21 @@
       if (lastPreviewedHtml) downloadHtmlFile(lastPreviewedHtml);
     });
 
-    // Delegate code block actions (Copy, HTML Live Preview, Download .html)
+    // Delegate code block actions (Copy, Apply Prompt, HTML Live Preview, Download .html)
     el.messagesInner.addEventListener('click', (e) => {
+      const applyPromptBtn = e.target.closest('.apply-prompt-btn');
+      if (applyPromptBtn) {
+        const newPrompt = applyPromptBtn.closest('.code-block')?.querySelector('code')?.textContent?.trim() || '';
+        if (!newPrompt) return;
+        settings.systemPrompt = newPrompt;
+        settings.promptFirstMode = false; // Ready to write after approving prompt
+        saveJSON(STORAGE_KEYS.settings, settings);
+        updatePromptFirstUI();
+        applyPromptBtn.textContent = '✓ Đã áp dụng';
+        showToast('Đã cập nhật System Prompt! Bạn có thể nhắn để AI bắt đầu viết.');
+        scheduleAutoSyncPush(500);
+        return;
+      }
       const previewBtn = e.target.closest('.preview-html-btn');
       if (previewBtn) {
         const code = previewBtn.closest('.code-block')?.querySelector('code')?.textContent || '';

@@ -2005,6 +2005,22 @@ html[data-theme="light"] .dialogue-hl {
   font-size: 11.5px;
   color: var(--text-faint);
 }
+.composer-meta-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.prompt-mode-btn.active {
+  color: var(--warning);
+  font-weight: 700;
+}
+.apply-prompt-btn {
+  background: rgba(52, 211, 153, 0.16) !important;
+  border-color: rgba(52, 211, 153, 0.45) !important;
+  color: #34d399 !important;
+  font-weight: 700;
+}
 
 .link-btn {
   border: none;
