@@ -311,30 +311,19 @@
 
         <div class="field divider-top">
           <div class="label-row">
-            <label for="charNameInput">Tô màu tên nhân vật & lời thoại (đọc truyện dễ hơn)</label>
+            <label for="charNameInput">Highlight tên nhân vật (chỉ đổi màu chữ)</label>
           </div>
-          <label class="toggle-item">
-            <span>Tự động nhận diện tên nhân vật trong truyện</span>
-            <input type="checkbox" id="autoDetectCharsToggle" checked />
-          </label>
           <div class="input-group">
-            <input type="text" id="charNameInput" placeholder="Thêm thủ công / ghi đè màu (vd: Lan, Minh)" autocomplete="off" />
+            <input type="text" id="charNameInput" placeholder="Thêm tên nhân vật (vd: Lan, Minh, Kẻ Áo Đen)" autocomplete="off" />
             <input type="color" id="charColorInput" class="color-picker-btn" value="#f472b6" title="Chọn màu nhân vật" />
             <button class="btn btn-secondary btn-sm" id="addCharBtn" type="button">Thêm</button>
           </div>
           <div class="char-tags-list" id="charTagsList"></div>
-          <div class="field" id="autoDetectedWrap">
-            <div class="label-row">
-              <small class="field-hint">Tự nhận diện trong hội thoại này (nhấn × để ẩn tên nhận nhầm):</small>
-              <button class="link-btn" id="resetIgnoredCharsBtn" type="button" hidden>Hiện lại đã ẩn</button>
-            </div>
-            <div class="char-tags-list" id="autoDetectedList"></div>
-          </div>
           <label class="toggle-item">
             <span>Tô màu nhẹ lời thoại trong ngoặc kép (<code>"..."</code> / <code>“...”</code>)</span>
             <input type="checkbox" id="highlightDialogueToggle" />
           </label>
-          <small class="field-hint">Có thể nhập nhiều tên cách nhau bằng dấu phẩy (tự chia màu khác nhau). Danh sách này cũng tự đồng bộ giữa PC & Điện thoại.</small>
+          <small class="field-hint">Mẹo nhanh: <strong>Bôi đen tên nhân vật ngay trong truyện → Chuột phải → chọn màu</strong> để tô màu toàn bộ tên giống nhau. Danh sách tự đồng bộ PC ⇄ ĐT.</small>
         </div>
 
         <div class="field divider-top">
@@ -618,31 +607,40 @@
           </div>
         </div>
 
-        <!-- Tab: Auto-Detected Characters (Quick Control) -->
+        <!-- Tab: Highlighted Characters (Quick Control) -->
         <div class="tab-panel pins-panel" id="pinsTabChars" hidden>
-          <label class="toggle-item">
-            <span>Tự động nhận diện tên nhân vật trong truyện</span>
-            <input type="checkbox" id="quickAutoDetectToggle" checked />
-          </label>
           <label class="toggle-item">
             <span>Tô màu nhẹ lời thoại trong ngoặc kép</span>
             <input type="checkbox" id="quickDialogueToggle" />
           </label>
           <div class="input-group">
-            <input type="text" id="quickCharNameInput" placeholder="Thêm / đổi tên nhân vật..." autocomplete="off" />
+            <input type="text" id="quickCharNameInput" placeholder="Thêm tên nhân vật (hoặc bôi đen → chuột phải)..." autocomplete="off" />
             <input type="color" id="quickCharColorInput" class="color-picker-btn" value="#38bdf8" title="Chọn màu" />
             <button class="btn btn-primary btn-sm" id="quickAddCharBtn" type="button">Thêm</button>
           </div>
-          <div class="label-row">
-            <small class="field-hint">Nhân vật trong hội thoại này (chạm chấm màu để đổi màu, × để ẩn):</small>
-            <button class="link-btn" id="quickResetIgnoredBtn" type="button" hidden>Hiện lại đã ẩn</button>
-          </div>
+          <small class="field-hint">Bôi đen bất kỳ tên riêng nào trong truyện rồi <strong>nhấn chuột phải</strong> để đổi màu chữ ngay (không đóng khung).</small>
           <div class="chars-quick-list" id="quickCharsList"></div>
         </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" data-close-modal="pinsModal" type="button">Đóng</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Right-Click / Selection Highlight Context Menu -->
+  <div class="hl-context-menu" id="hlContextMenu" hidden role="menu" aria-label="Tô màu tên nhân vật">
+    <div class="hl-ctx-head">
+      <span class="hl-ctx-label" id="hlCtxLabel">Highlight</span>
+      <button type="button" class="hl-ctx-copy" id="hlCtxCopyBtn">Copy</button>
+    </div>
+    <div class="hl-ctx-swatches" id="hlCtxSwatches"></div>
+    <div class="hl-ctx-footer">
+      <label class="hl-ctx-custom">
+        <input type="color" id="hlCtxCustomColor" value="#38bdf8" />
+        <span>Màu tùy chỉnh</span>
+      </label>
+      <button type="button" class="hl-ctx-remove" id="hlCtxRemoveBtn" hidden>Bỏ màu</button>
     </div>
   </div>
 
