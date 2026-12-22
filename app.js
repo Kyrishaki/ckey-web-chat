@@ -2860,6 +2860,34 @@
 
   // Send / Streaming logic
   function buildApiMessages(chat, promptFirstTurn = false) {
+    // ULTRA-LIGHTWEIGHT MODE for Prompt-First turns:
+    // Never resend the entire 40k-token story history or cross-chat memory just to edit a System Prompt!
+    if (promptFirstTurn) {
+      const currentPrompt = (settings.systemPrompt || '').trim() || '(Chưa có System Prompt)';
+      const validMsgs = (chat?.messages || []).filter((m) => !m.pending && !m.error && m.content);
+      const lastUser = [...validMsgs].reverse().find((m) => m.role === 'user');
+      const userReq = lastUser ? String(lastUser.content).trim() : '';
+
+      return [
+        {
+          role: 'system',
+          content:
+            `Bạn là chuyên gia chỉnh sửa System Prompt. TUYỆT ĐỐI KHÔNG viết truyện dài ở lượt này.\n` +
+            `System Prompt hiện tại của người dùng:\n"""\n${currentPrompt}\n"""\n\n` +
+            `Hãy trả lời THẬT NGẮN GỌN theo đúng 3 mục:\n` +
+            `1. Tóm tắt 2–3 ý thay đổi giọng văn / cách viết người dùng vừa yêu cầu.\n` +
+            `2. Viết lại bản System Prompt hoàn chỉnh mới trong khối code \`\`\`prompt ... \`\`\`.\n` +
+            `3. Hỏi 1 câu ngắn: "Bạn duyệt prompt này để tôi bắt đầu viết nhé?"`,
+        },
+        {
+          role: 'user',
+          content:
+            `${userReq}\n\n` +
+            `[LƯU Ý: Chỉ cập nhật System Prompt trong khối \`\`\`prompt ... \`\`\` và hỏi tôi duyệt. KHÔNG viết truyện ngay ở lượt này.]`,
+        },
+      ];
+    }
+
     const apiMsgs = [];
     const sysParts = [];
     if (settings.systemPrompt && settings.systemPrompt.trim()) {
@@ -2867,18 +2895,6 @@
     }
     const memText = buildCrossChatMemoryText(chat);
     if (memText) sysParts.push(memText);
-
-    const strictPromptFirstRule =
-      `[CHỈ THỊ BẮT BUỘC — CHƯA ĐƯỢC VIẾT TRUYỆN]\n` +
-      `TUYỆT ĐỐI KHÔNG viết chương truyện, KHÔNG viết cảnh truyện, KHÔNG viết đoạn văn sáng tác dài trong lượt này.\n` +
-      `Bạn CHỈ được làm đúng 3 việc thật ngắn gọn:\n` +
-      `1. Xác nhận ngắn gọn ý muốn / giọng văn / hướng nội dung người dùng vừa nói (2–3 gạch đầu dòng).\n` +
-      `2. Viết lại bản System Prompt hoàn chỉnh mới đặt trong khối code \`\`\`prompt ... \`\`\`.\n` +
-      `3. Hỏi lại 1 câu ngắn để người dùng duyệt trước khi viết.`;
-
-    if (promptFirstTurn) {
-      sysParts.push(strictPromptFirstRule);
-    }
     if (sysParts.length > 0) {
       apiMsgs.push({ role: 'system', content: sysParts.join('\n\n') });
     }
@@ -2893,20 +2909,6 @@
         apiMsgs.push({ role: 'user', content: parts });
       } else {
         apiMsgs.push({ role: m.role, content: m.content || '' });
-      }
-    }
-
-    // Reinforce directly on the final user message so recency bias stops models from jumping straight into story writing
-    if (promptFirstTurn && apiMsgs.length > 0) {
-      const last = apiMsgs[apiMsgs.length - 1];
-      const suffix =
-        `\n\n---\n[LƯU Ý HỆ THỐNG: ĐỪNG viết truyện ngay ở lượt này! Chỉ xác nhận ngắn gọn, đưa bản System Prompt mới trong khối \`\`\`prompt ... \`\`\`, và hỏi tôi duyệt trước khi viết.]`;
-      if (last.role === 'user') {
-        if (typeof last.content === 'string') {
-          last.content += suffix;
-        } else if (Array.isArray(last.content)) {
-          last.content = [...last.content, { type: 'text', text: suffix }];
-        }
       }
     }
     return apiMsgs;
@@ -3166,7 +3168,7 @@
       };
       // Hard token cap during Prompt-First turns so the model can never burn money dumping a long story
       if (promptFirstTurn) {
-        payload.max_tokens = 1200;
+        payload.max_tokens = 900;
       } else if (Number.isFinite(configuredMaxTokens) && configuredMaxTokens > 0) {
         payload.max_tokens = configuredMaxTokens;
       }
