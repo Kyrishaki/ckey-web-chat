@@ -1924,7 +1924,7 @@
 
   function applyCharacterHighlights(container) {
     if (!container) return;
-    const list = getEffectiveCharacterList(chat);
+    const list = getEffectiveCharacterList();
     const hlDialogue = Boolean(settings.highlightDialogue);
     if (list.length === 0 && !hlDialogue) return;
 
