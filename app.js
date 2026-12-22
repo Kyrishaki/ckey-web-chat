@@ -2871,10 +2871,21 @@
     }
 
     const validMsgs = (chat.messages || []).filter((m) => !m.pending && !m.error);
-    const maxCtx = Number(settings.maxContextMessages) || 0;
-    const windowMsgs = maxCtx > 0 && validMsgs.length > maxCtx
-      ? validMsgs.slice(-maxCtx)
-      : validMsgs;
+    // Cache-friendly FIXED-ANCHOR window:
+    // A naive slice(-24) drops 1 message from the front on EVERY turn, shifting the prefix and causing 0% cache hit!
+    // Instead, freeze chat._ctxStartIdx across turns so CKEY/DeepSeek prefix cache hits (300 VND/1M vs 11.500 VND/1M),
+    // and only advance the anchor in a chunk when the window grows past 24 messages.
+    const WINDOW_MAX = 24;
+    const WINDOW_KEEP = 10;
+    let startIdx = Number(chat._ctxStartIdx);
+    if (!Number.isInteger(startIdx) || startIdx < 0 || startIdx >= validMsgs.length) {
+      startIdx = validMsgs.length > WINDOW_MAX ? validMsgs.length - WINDOW_KEEP : 0;
+      chat._ctxStartIdx = startIdx;
+    } else if (validMsgs.length - startIdx > WINDOW_MAX) {
+      startIdx = Math.max(0, validMsgs.length - WINDOW_KEEP);
+      chat._ctxStartIdx = startIdx;
+    }
+    const windowMsgs = validMsgs.slice(startIdx);
 
     // Only attach raw images/video frames on the LATEST user message so old video frames aren't re-billed forever!
     let lastUserIdx = -1;
