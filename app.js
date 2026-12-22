@@ -1768,22 +1768,36 @@
     return CHAR_PALETTE[hashString(name) % CHAR_PALETTE.length];
   }
 
+  // Sentence starters to strip from the front of multi-word matches (e.g. "Nhưng Lâm Thiên" -> "Lâm Thiên")
+  const LEADING_STRIP_WORDS = new Set([
+    'nhưng','rồi','sau','trước','khi','nếu','vì','tuy','dù','hoặc','hay','và','còn','cũng',
+    'bỗng','chỉ','vừa','đột','ngay','lúc','tại','từ','đến','trong','ngoài','trên','dưới','bên',
+    'cùng','theo','với','của','cho','khiến','thấy','nhìn','nghe','gặp','hỏi','đáp','gọi',
+  ]);
+
   function isValidCharacterCandidate(rawName) {
-    const clean = String(rawName || '').trim().replace(/^[\s"'“”‘’*#\-–—:.,!?()]+|[\s"'“”‘’*#\-–—:.,!?()]+$/g, '');
-    if (!clean || clean.length < 2 || clean.length > 28) return '';
+    let clean = String(rawName || '').replace(/[\r\n]+/g, ' ').trim().replace(/^[\s"'“”‘’*#\-–—:.,!?()]+|[\s"'“”‘’*#\-–—:.,!?()]+$/g, '');
+    if (!clean || clean.length < 2 || clean.length > 32) return '';
     if (/\d/.test(clean)) return '';
-    const words = clean.split(/\s+/);
-    if (words.length > 4) return '';
+    let words = clean.split(/[ \t]+/).filter(Boolean);
+    // Strip leading sentence-starter words like "Nhưng Lâm Thiên" -> "Lâm Thiên"
+    while (words.length > 1 && LEADING_STRIP_WORDS.has(words[0].toLowerCase())) {
+      words.shift();
+    }
+    clean = words.join(' ');
+    if (words.length === 0 || words.length > 4) return '';
     const lower = clean.toLowerCase();
     if (CHAR_STOPWORDS.has(lower)) return '';
     if (words.length === 1 && lower.length < 2) return '';
-    // Every word must start with uppercase letter (except tiny Vietnamese connectors like 'của' / 'trong' avoided)
     const upperStartRe = /^\p{Lu}/u;
     for (const w of words) {
       if (!upperStartRe.test(w)) return '';
     }
-    // Reject if the whole phrase starts with a sentence-starter stopword (e.g. "Nhưng Lan")
-    if (words.length > 1 && CHAR_STOPWORDS.has(words[0].toLowerCase())) return '';
+    // Reject multi-word phrases starting with pronouns/conjunctions/chapter words (allow epithets like "Kẻ Áo Đen")
+    const epithetOk = new Set(['kẻ', 'người', 'ông', 'bà', 'cô', 'chú', 'bác', 'anh', 'chị', 'em']);
+    if (words.length > 1 && CHAR_STOPWORDS.has(words[0].toLowerCase()) && !epithetOk.has(words[0].toLowerCase())) {
+      return '';
+    }
     const ignored = Array.isArray(settings.ignoredCharacters)
       ? settings.ignoredCharacters.map((s) => String(s).toLowerCase())
       : [];
@@ -1814,15 +1828,16 @@
 
     let speakerRe, actionRe, multiWordRe;
     try {
+      // Horizontal whitespace [ \t]+ only so matches NEVER cross newlines!
       // 1. Script speaker line: "**Lan:**" or "Lan:" or "— Minh:"
-      speakerRe = /(?:^|\n)\s*(?:[-–—•]\s*)?(?:\*\*)?(\p{Lu}[\p{L}'’-]*(?:\s+\p{Lu}[\p{L}'’-]*){0,2})(?:\*\*)?\s*:/gu;
-      // 2. Character + dialogue/action verb: "Minh cười", "Hàn Lập thở dài"
+      speakerRe = /(?:^|\n)[ \t]*(?:[-–—•][ \t]*)?(?:\*\*)?(\p{Lu}[\p{L}'’-]*(?:[ \t]+\p{Lu}[\p{L}'’-]*){0,3})(?:\*\*)?[ \t]*:/gu;
+      // 2. Character + dialogue/action verb: "Minh cười", "Hàn Lập thở dài", "Nhưng Lâm Thiên lạnh lùng"
       actionRe = new RegExp(
-        `(?<![\\p{L}\\p{N}_])(\\p{Lu}[\\p{L}'’-]*(?:\\s+\\p{Lu}[\\p{L}'’-]*){0,2})\\s+(?:${DIALOGUE_VERBS})(?![\\p{L}\\p{N}_])`,
+        `(?<![\\p{L}\\p{N}_])(\\p{Lu}[\\p{L}'’-]*(?:[ \\t]+\\p{Lu}[\\p{L}'’-]*){0,3})[ \\t]+(?:${DIALOGUE_VERBS})(?![\\p{L}\\p{N}_])`,
         'gu'
       );
       // 3. Multi-word capitalized proper noun (2–3 words): "Hàn Lập", "Khánh Vy"
-      multiWordRe = /(?<![\p{L}\p{N}_])(\p{Lu}[\p{L}'’-]+(?:\s+\p{Lu}[\p{L}'’-]+){1,2})(?![\p{L}\p{N}_])/gu;
+      multiWordRe = /(?<![\p{L}\p{N}_])(\p{Lu}[\p{L}'’-]+(?:[ \t]+\p{Lu}[\p{L}'’-]+){1,2})(?![\p{L}\p{N}_])/gu;
     } catch {
       return [];
     }
