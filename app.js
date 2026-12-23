@@ -882,18 +882,70 @@
     if (activeChatId && deletedSet.has(activeChatId)) activeChatId = '';
     if (!activeChatId && chats[0]) activeChatId = chats[0].id;
 
+    const localSettingsTs = Number(settings.updatedAt) || 0;
+    const remoteSettingsTs = Number(data.settings?.updatedAt) || Number(data.updatedAt) || 0;
+
     if (data.settings && typeof data.settings === 'object') {
       const keepKey = settings.apiKey;
-      settings = { ...settings, ...data.settings };
-      if (!data.settings.apiKey && keepKey) settings.apiKey = keepKey;
+      const removedSet = new Set([
+        ...(Array.isArray(settings.removedHighlights) ? settings.removedHighlights : []),
+        ...(Array.isArray(data.settings.removedHighlights) ? data.settings.removedHighlights : []),
+      ]);
+
+      // Union-merge characterHighlights so highlights on PC & Phone NEVER wipe each other
+      const hlMap = new Map();
+      const firstHl = remoteSettingsTs >= localSettingsTs
+        ? [settings.characterHighlights, data.settings.characterHighlights]
+        : [data.settings.characterHighlights, settings.characterHighlights];
+      for (const arr of firstHl) {
+        if (!Array.isArray(arr)) continue;
+        for (const item of arr) {
+          if (!item?.name) continue;
+          const k = item.name.trim().toLowerCase();
+          if (k && !removedSet.has(k)) {
+            hlMap.set(k, { name: item.name.trim(), color: item.color || '#38bdf8' });
+          }
+        }
+      }
+      const mergedHighlights = Array.from(hlMap.values());
+
+      // Union-merge customPinTags
+      const tagMap = new Map();
+      for (const arr of [data.settings.customPinTags, settings.customPinTags]) {
+        if (!Array.isArray(arr)) continue;
+        for (const t of arr) {
+          if (t?.name && t.name.trim()) tagMap.set(t.name.trim().toLowerCase(), { name: t.name.trim(), color: t.color || '#38bdf8' });
+        }
+      }
+      const mergedPinTags = Array.from(tagMap.values());
+
+      if (remoteSettingsTs > localSettingsTs) {
+        settings = { ...settings, ...data.settings };
+      } else if (localSettingsTs > remoteSettingsTs) {
+        localHasNewer = true;
+      }
+      if (!settings.apiKey && keepKey) settings.apiKey = keepKey;
+      if (mergedHighlights.length !== (Array.isArray(data.settings.characterHighlights) ? data.settings.characterHighlights.length : 0)) {
+        localHasNewer = true;
+      }
+      settings.characterHighlights = mergedHighlights;
+      settings.removedHighlights = Array.from(removedSet).slice(-100);
+      settings.customPinTags = mergedPinTags;
       saveJSON(STORAGE_KEYS.settings, settings);
       applyTheme(settings.theme);
     }
+
     if (data.wallet && typeof data.wallet === 'object') {
-      const keepProfileKey = wallet.profileApiKey;
-      wallet = { ...wallet, ...data.wallet };
-      if (!data.wallet.profileApiKey && keepProfileKey) wallet.profileApiKey = keepProfileKey;
-      saveJSON(STORAGE_KEYS.wallet, wallet);
+      const localWalletTs = Number(wallet.updatedAt) || Number(wallet.lastSyncedAt) || 0;
+      const remoteWalletTs = Number(data.wallet.updatedAt) || Number(data.wallet.lastSyncedAt) || 0;
+      if (remoteWalletTs > localWalletTs) {
+        const keepProfileKey = wallet.profileApiKey;
+        wallet = { ...wallet, ...data.wallet };
+        if (!data.wallet.profileApiKey && keepProfileKey) wallet.profileApiKey = keepProfileKey;
+        saveJSON(STORAGE_KEYS.wallet, wallet);
+      } else if (localWalletTs > remoteWalletTs) {
+        localHasNewer = true;
+      }
     }
 
     saveSecurity();
@@ -972,7 +1024,7 @@
   }
 
   async function pullVaultFromCloud(silent = false) {
-    if (isSyncPulling) return;
+    if (isSyncPulling || syncPushTimerId) return;
     const base = (security.syncBackendUrl || el.syncBackendUrlInput.value || '').trim().replace(/\/+$/, '');
     if (!base || !security.sessionToken) {
       if (!silent) {
@@ -1234,6 +1286,7 @@
       wallet.totalSpent = (Number(wallet.totalSpent) || 0) + costVnd;
       wallet.todaySpent = (Number(wallet.todaySpent) || 0) + costVnd;
     }
+    wallet.updatedAt = Date.now();
     saveJSON(STORAGE_KEYS.wallet, wallet);
     updateBalanceUI();
     updatePromptFirstUI();
@@ -1390,8 +1443,10 @@
       wallet.spentSinceBase = 0;
       wallet.mode = 'synced';
       wallet.lastSyncedAt = Date.now();
+      wallet.updatedAt = Date.now();
       wallet.username = profile?.username || '';
       saveJSON(STORAGE_KEYS.wallet, wallet);
+      scheduleAutoSyncPush(400);
       updateBalanceUI();
       el.manualBalanceInput.value = String(Math.round(rawBal));
       el.syncBalanceResult.textContent = `Đã đồng bộ: ${formatVnd(rawBal)}`;
@@ -1898,6 +1953,10 @@
     } else {
       settings.characterHighlights.push({ name: clean, color });
     }
+    if (Array.isArray(settings.removedHighlights)) {
+      settings.removedHighlights = settings.removedHighlights.filter((k) => k !== clean.toLowerCase());
+    }
+    settings.updatedAt = Date.now();
     saveJSON(STORAGE_KEYS.settings, settings);
     renderMessages(false);
     if (!el.pinReaderBox.hidden && el.pinReaderContent.innerHTML) {
@@ -1917,6 +1976,12 @@
     settings.characterHighlights = (settings.characterHighlights || []).filter(
       (c) => c.name.toLowerCase() !== clean
     );
+    if (!Array.isArray(settings.removedHighlights)) settings.removedHighlights = [];
+    if (!settings.removedHighlights.includes(clean)) {
+      settings.removedHighlights.push(clean);
+      settings.removedHighlights = settings.removedHighlights.slice(-100);
+    }
+    settings.updatedAt = Date.now();
     saveJSON(STORAGE_KEYS.settings, settings);
     renderMessages(false);
     if (!el.pinReaderBox.hidden && el.pinReaderContent.dataset.rawContent) {
@@ -3603,6 +3668,7 @@
     settings.enterToSend = el.enterToSendToggle.checked;
     settings.crossChatMemory = el.crossChatMemoryToggle.checked;
     settings.memoryNotes = el.memoryNotesInput.value.trim();
+    settings.updatedAt = Date.now();
 
     saveJSON(STORAGE_KEYS.settings, settings);
     updateStatusUI();
@@ -3909,11 +3975,12 @@
       wallet.spentSinceBase = 0;
       wallet.mode = 'manual';
       wallet.lastSyncedAt = Date.now();
+      wallet.updatedAt = Date.now();
       saveJSON(STORAGE_KEYS.wallet, wallet);
       el.manualBalanceInput.value = raw.toLocaleString('vi-VN');
       updateBalanceUI();
       showToast(`Đã cập nhật số dư: ${formatVnd(raw)}`);
-      scheduleAutoSyncPush(600);
+      scheduleAutoSyncPush(250);
     });
     el.resetUsageStatsBtn.addEventListener('click', () => {
       if (!window.confirm('Reset bộ đếm chi phí hôm nay, tổng đã tiêu và số request?')) return;
@@ -3921,9 +3988,11 @@
       wallet.totalSpent = 0;
       wallet.spentSinceBase = 0;
       wallet.requestCount = 0;
+      wallet.updatedAt = Date.now();
       saveJSON(STORAGE_KEYS.wallet, wallet);
       updateBalanceUI();
       showToast('Đã reset thống kê chi phí');
+      scheduleAutoSyncPush(250);
     });
     el.saveSyncConfigBtn.addEventListener('click', () => {
       wallet.proxyUrl = el.balanceProxyUrlInput.value.trim().replace(/\/+$/, '');
