@@ -1845,11 +1845,17 @@ html[data-theme="light"] .dialogue-hl {
   margin-left: 6px;
 }
 
-/* Scroll bottom floating btn */
-.scroll-bottom-btn {
+/* Floating scroll navigation stack */
+.scroll-float-stack {
   position: absolute;
   right: 18px;
   bottom: 118px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 10;
+}
+.scroll-float-btn {
   width: 38px;
   height: 38px;
   border-radius: 50%;
@@ -1860,7 +1866,14 @@ html[data-theme="light"] .dialogue-hl {
   place-items: center;
   cursor: pointer;
   box-shadow: var(--shadow);
-  z-index: 10;
+  transition: border-color 0.14s, background 0.14s, transform 0.12s;
+}
+.scroll-float-btn:hover {
+  border-color: var(--accent);
+  background: var(--bg-surface-hover);
+}
+.scroll-float-btn:active {
+  transform: scale(0.93);
 }
 
 /* Composer */
@@ -2437,7 +2450,7 @@ html[data-theme="light"] .dialogue-hl {
   .msg-bubble-user {
     max-width: 90%;
   }
-  .scroll-bottom-btn {
+  .scroll-float-stack {
     right: 12px;
     bottom: 126px;
   }

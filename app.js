@@ -228,6 +228,7 @@
     modelBadge: $('modelBadge'),
     messagesViewport: $('messagesViewport'),
     messagesInner: $('messagesInner'),
+    scrollLatestTopBtn: $('scrollLatestTopBtn'),
     scrollBottomBtn: $('scrollBottomBtn'),
     setupBanner: $('setupBanner'),
     bannerSetupBtn: $('bannerSetupBtn'),
@@ -2557,6 +2558,8 @@
 
     if (scrollToBottom) {
       requestAnimationFrame(() => scrollMessagesToBottom(false));
+    } else {
+      requestAnimationFrame(() => updateScrollButtons());
     }
   }
 
@@ -2733,11 +2736,50 @@
     return v.scrollHeight - v.scrollTop - v.clientHeight < 140;
   }
 
+  function updateScrollButtons() {
+    el.scrollBottomBtn.hidden = isNearBottom();
+    if (!el.scrollLatestTopBtn) return;
+    const chat = getActiveChat();
+    const hasMsgs = Boolean(chat && Array.isArray(chat.messages) && chat.messages.length > 0);
+    if (!hasMsgs) {
+      el.scrollLatestTopBtn.hidden = true;
+      return;
+    }
+    const latestNode = getLatestMessageNode();
+    if (!latestNode) {
+      el.scrollLatestTopBtn.hidden = true;
+      return;
+    }
+    // Show whenever the latest message top is scrolled above the visible viewport (or chat is scrollable)
+    const vpRect = el.messagesViewport.getBoundingClientRect();
+    const msgRect = latestNode.getBoundingClientRect();
+    const isTopAboveView = msgRect.top < vpRect.top - 24;
+    const isScrollable = el.messagesViewport.scrollHeight > el.messagesViewport.clientHeight + 60;
+    el.scrollLatestTopBtn.hidden = !(isTopAboveView || isScrollable);
+  }
+
+  function getLatestMessageNode() {
+    const assistantNodes = el.messagesInner.querySelectorAll('.msg.assistant');
+    if (assistantNodes.length > 0) return assistantNodes[assistantNodes.length - 1];
+    const allNodes = el.messagesInner.querySelectorAll('.msg');
+    return allNodes.length > 0 ? allNodes[allNodes.length - 1] : null;
+  }
+
+  function scrollToLatestMessageTop() {
+    const target = getLatestMessageNode();
+    if (!target) return;
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    target.classList.remove('pin-flash');
+    void target.offsetWidth;
+    target.classList.add('pin-flash');
+  }
+
   function scrollMessagesToBottom(smooth = true) {
     el.messagesViewport.scrollTo({
       top: el.messagesViewport.scrollHeight,
       behavior: smooth ? 'smooth' : 'auto',
     });
+    updateScrollButtons();
   }
 
   async function copyText(text) {
@@ -3751,10 +3793,9 @@
       }
     });
 
-    el.messagesViewport.addEventListener('scroll', () => {
-      el.scrollBottomBtn.hidden = isNearBottom();
-    });
+    el.messagesViewport.addEventListener('scroll', updateScrollButtons);
     el.scrollBottomBtn.addEventListener('click', () => scrollMessagesToBottom(true));
+    el.scrollLatestTopBtn.addEventListener('click', scrollToLatestMessageTop);
 
     // Close modals
     document.querySelectorAll('[data-close-modal]').forEach((btn) => {
