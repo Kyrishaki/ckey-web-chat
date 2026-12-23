@@ -95,14 +95,45 @@
     );
   }
 
+  async function gzipCompress(uint8) {
+    if (typeof CompressionStream !== 'function') return null;
+    const cs = new CompressionStream('gzip');
+    const writer = cs.writable.getWriter();
+    writer.write(uint8);
+    writer.close();
+    const buf = await new Response(cs.readable).arrayBuffer();
+    return new Uint8Array(buf);
+  }
+
+  async function gzipDecompress(uint8) {
+    if (typeof DecompressionStream !== 'function') {
+      throw new Error('Trình duyệt không hỗ trợ giải nén gzip.');
+    }
+    const ds = new DecompressionStream('gzip');
+    const writer = ds.writable.getWriter();
+    writer.write(uint8);
+    writer.close();
+    const buf = await new Response(ds.readable).arrayBuffer();
+    return new Uint8Array(buf);
+  }
+
   async function encryptJSON(obj, cryptoKey) {
     const iv = new Uint8Array(IV_BYTES);
     crypto.getRandomValues(iv);
-    const plaintext = encoder.encode(JSON.stringify(obj));
+    let plaintext = encoder.encode(JSON.stringify(obj));
+    let compressed = false;
+    try {
+      const gz = await gzipCompress(plaintext);
+      if (gz && gz.byteLength < plaintext.byteLength) {
+        plaintext = gz;
+        compressed = true;
+      }
+    } catch {}
     const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, cryptoKey, plaintext);
     return {
-      v: 1,
+      v: compressed ? 2 : 1,
       alg: 'AES-256-GCM',
+      gz: compressed,
       iv: toBase64(iv),
       ct: toBase64(new Uint8Array(ct)),
     };
@@ -115,7 +146,11 @@
     const iv = fromBase64(envelope.iv);
     const ct = fromBase64(envelope.ct);
     const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, cryptoKey, ct);
-    return JSON.parse(decoder.decode(pt));
+    let bytes = new Uint8Array(pt);
+    if (envelope.gz || envelope.v === 2) {
+      bytes = await gzipDecompress(bytes);
+    }
+    return JSON.parse(decoder.decode(bytes));
   }
 
   // Lightweight SHA-256 proof-of-work delay for anti-bot brute-force resistance

@@ -835,13 +835,44 @@
     if (!security.syncIncludeKey) delete settingsCopy.apiKey;
     const walletCopy = { ...wallet };
     if (!security.syncIncludeKey) delete walletCopy.profileApiKey;
+
+    // Slim chat copy for Cloud sync: strip heavy base64 images & huge hidden thinking blocks
+    // so stories, pins, tags, highlights & wallet always fit easily under 2MB and sync fast on mobile!
+    const slimChats = chats.map((c) => ({
+      id: c.id,
+      title: c.title,
+      model: c.model,
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+      _ctxStartIdx: c._ctxStartIdx,
+      messages: (c.messages || [])
+        .filter((m) => !m.pending)
+        .map((m) => ({
+          id: m.id,
+          role: m.role,
+          model: m.model,
+          content: m.content || '',
+          reasoning: m.reasoning ? String(m.reasoning).slice(0, 1500) : '',
+          error: m.error || '',
+          stats: m.stats || '',
+          finishReason: m.finishReason || '',
+          cutoffNote: m.cutoffNote || '',
+          isPlotConfirm: Boolean(m.isPlotConfirm),
+          pinned: Boolean(m.pinned),
+          pinnedAt: m.pinnedAt || 0,
+          pinnedTitle: m.pinnedTitle || '',
+          pinnedTags: Array.isArray(m.pinnedTags) ? m.pinnedTags : [],
+          createdAt: m.createdAt,
+        })),
+    }));
+
     return {
       app: 'ckey-web-chat',
       version: 2,
       updatedAt: Date.now(),
       settings: settingsCopy,
       wallet: walletCopy,
-      chats,
+      chats: slimChats,
       deletedChatIds: Array.isArray(security.deletedChatIds) ? security.deletedChatIds.slice(-150) : [],
       activeChatId,
     };
@@ -1007,6 +1038,10 @@
         }),
       });
       const json = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        showToast('Phiên đồng bộ đã hết hạn — hãy bấm 🔒 để đăng nhập lại', 4000);
+        throw new Error(json.message || 'HTTP 401');
+      }
       if (!res.ok || !json.ok) throw new Error(json.message || `HTTP ${res.status}`);
       security.lastSyncAt = json.updatedAt || Date.now();
       saveSecurity();
@@ -1019,6 +1054,8 @@
       if (!silent) {
         el.syncStatusResult.textContent = `Lỗi đồng bộ: ${err.message}`;
         el.syncStatusResult.className = 'conn-result err';
+      } else {
+        showToast(`Lỗi tự đồng bộ Cloud: ${err.message}`, 4000);
       }
     }
   }
@@ -1045,6 +1082,10 @@
         headers: { Authorization: `Bearer ${security.sessionToken}` },
       });
       const json = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        showToast('Phiên đồng bộ hết hạn — bấm 🔒 để đăng nhập lại', 4000);
+        throw new Error(json.message || 'HTTP 401');
+      }
       if (!res.ok || !json.ok) throw new Error(json.message || `HTTP ${res.status}`);
       if (!json.exists || !json.envelope) {
         // First time cloud vault is empty: push existing local chats automatically
@@ -4223,6 +4264,22 @@
       }).catch(() => {});
     }
   }
+
+  // Periodic background sync every 45s while tab is visible & idle so PC <-> Phone stay linked automatically
+  setInterval(() => {
+    if (
+      document.visibilityState === 'visible' &&
+      !isAppLocked &&
+      !isStreaming &&
+      !syncPushTimerId &&
+      security.syncBackendUrl &&
+      security.autoSync &&
+      security.sessionToken &&
+      activeVaultKey
+    ) {
+      pullVaultFromCloud(true).catch(() => {});
+    }
+  }, 45000);
 
   // Pull latest cloud chats whenever switching back to the tab on PC or Phone
   document.addEventListener('visibilitychange', () => {
