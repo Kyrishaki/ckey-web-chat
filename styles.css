@@ -2537,10 +2537,11 @@ html[data-theme="light"] .dialogue-hl {
   max-width: 720px;
   margin: 0 auto;
   padding: 28px 22px 80px;
-  font-family: 'Georgia', 'Times New Roman', 'Noto Serif', serif;
+  font-family: 'Lora', 'Noto Serif', 'Times New Roman', serif;
   font-size: var(--novel-fs, 19px);
   line-height: 1.85;
   text-align: justify;
+  text-rendering: optimizeLegibility;
 }
 .novel-page p { margin: 0 0 1.05em; text-indent: 1.6em; }
 .novel-page h1, .novel-page h2, .novel-page h3 { text-align: center; text-indent: 0; margin: 1.4em 0 0.8em; }
