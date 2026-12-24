@@ -2017,6 +2017,10 @@
         applyCharacterHighlights(el.pinReaderContent);
       }
     }
+    if (!el.novelOverlay.hidden && el.novelPage.dataset.rawContent) {
+      el.novelPage.innerHTML = renderMarkdown(el.novelPage.dataset.rawContent);
+      applyCharacterHighlights(el.novelPage);
+    }
     scheduleAutoSyncPush(400);
     showToast(`Đã tô màu "${clean}"`);
   }
@@ -2038,6 +2042,10 @@
     if (!el.pinReaderBox.hidden && el.pinReaderContent.dataset.rawContent) {
       el.pinReaderContent.innerHTML = renderMarkdown(el.pinReaderContent.dataset.rawContent);
       applyCharacterHighlights(el.pinReaderContent);
+    }
+    if (!el.novelOverlay.hidden && el.novelPage.dataset.rawContent) {
+      el.novelPage.innerHTML = renderMarkdown(el.novelPage.dataset.rawContent);
+      applyCharacterHighlights(el.novelPage);
     }
     scheduleAutoSyncPush(400);
     showToast(`Đã bỏ màu "${name.trim()}"`);
@@ -2787,6 +2795,8 @@
     actions.className = 'msg-actions';
     if (!msg.pending) {
       if (content) {
+        const readBtn = makeActionBtn('📖 Đọc', () => window.openNovelReaderForMessage?.(msg));
+        actions.appendChild(readBtn);
         const pinBtn = makeActionBtn(msg.pinned ? '📌 Đã ghim' : '📌 Ghim', () => togglePinMessage(msg.id));
         if (msg.pinned) pinBtn.classList.add('pinned-btn');
         actions.appendChild(pinBtn);
@@ -3922,35 +3932,45 @@
     el.scrollBottomBtn.addEventListener('click', () => scrollMessagesToBottom(true));
     el.scrollLatestTopBtn.addEventListener('click', scrollToLatestMessageTop);
 
-    // Novel reader mode
+    // Focus Novel Reader mode (for 1 specific AI message)
     const novelThemes = ['', 'paper', 'dark'];
+    let activeNovelMsgId = '';
     const applyNovelPrefs = () => {
       el.novelPage.style.setProperty('--novel-fs', `${settings.novelFontSize || 19}px`);
       el.novelOverlay.classList.remove('paper', 'dark');
       if (settings.novelTheme) el.novelOverlay.classList.add(settings.novelTheme);
     };
-    const openNovelReader = () => {
-      const chat = getActiveChat();
-      if (!chat || !chat.messages.length) { showToast('Chưa có nội dung để đọc'); return; }
-      const parts = chat.messages
-        .filter((m) => m.role === 'assistant' && !m.error && !m.isPlotConfirm && m.content)
-        .map((m) => extractThinkTags(m.content, m.reasoning).content.trim())
-        .filter(Boolean);
-      if (!parts.length) { showToast('Chưa có đoạn truyện nào'); return; }
-      el.novelTitle.textContent = chat.title || 'Đọc truyện';
-      el.novelPage.innerHTML = parts
-        .map((p) => `<section>${renderMarkdown(p)}</section>`)
-        .join('<div class="novel-chapter-sep">❦ ❦ ❦</div>');
+    window.openNovelReaderForMessage = (msg) => {
+      if (!msg || !msg.content) { showToast('Không có nội dung để đọc'); return; }
+      const { content } = extractThinkTags(msg.content, msg.reasoning);
+      if (!content.trim()) { showToast('Không có nội dung để đọc'); return; }
+      activeNovelMsgId = msg.id || '';
+      el.novelTitle.textContent = msg.pinnedTitle || makePinTitleFromContent(content);
+      el.novelPage.dataset.rawContent = content;
+      el.novelPage.innerHTML = renderMarkdown(content);
       applyCharacterHighlights(el.novelPage);
       applyNovelPrefs();
       el.novelOverlay.hidden = false;
-      const saved = Number(chat._novelScroll) || 0;
-      requestAnimationFrame(() => { el.novelScroll.scrollTop = saved; });
+      requestAnimationFrame(() => {
+        el.novelScroll.scrollTop = Number(msg._novelScroll) || 0;
+        const s = el.novelScroll;
+        const pct = s.scrollHeight > s.clientHeight ? (s.scrollTop / (s.scrollHeight - s.clientHeight)) * 100 : 100;
+        el.novelProgressBar.style.width = `${pct}%`;
+      });
     };
-    el.topReaderBtn.addEventListener('click', openNovelReader);
+    const openNovelReaderForMessage = (msg) => window.openNovelReaderForMessage(msg);
+    el.topReaderBtn.addEventListener('click', () => {
+      const chat = getActiveChat();
+      const latest = [...(chat?.messages || [])]
+        .reverse()
+        .find((m) => m.role === 'assistant' && !m.error && m.content);
+      if (!latest) { showToast('Chưa có đoạn truyện nào để đọc'); return; }
+      openNovelReaderForMessage(latest);
+    });
     el.novelCloseBtn.addEventListener('click', () => {
       const chat = getActiveChat();
-      if (chat) { chat._novelScroll = el.novelScroll.scrollTop; saveJSON(STORAGE_KEYS.chats, chats); }
+      const m = chat?.messages?.find((x) => x.id === activeNovelMsgId);
+      if (m) { m._novelScroll = el.novelScroll.scrollTop; saveJSON(STORAGE_KEYS.chats, chats); }
       el.novelOverlay.hidden = true;
     });
     el.novelFontUp.addEventListener('click', () => {
@@ -4154,7 +4174,7 @@
 
     // Right-click highlight menu: works on selection OR directly on any word (no selection needed!)
     document.addEventListener('contextmenu', (e) => {
-      const insideReadable = e.target.closest('.md, .pin-reader-content');
+      const insideReadable = e.target.closest('.md, .pin-reader-content, .novel-page');
       if (!insideReadable) return;
       const sel = window.getSelection();
       let text = sel ? sel.toString().replace(/[\r\n]+/g, ' ').trim() : '';
