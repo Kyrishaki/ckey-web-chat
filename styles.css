@@ -2497,3 +2497,58 @@ html[data-theme="light"] .dialogue-hl {
     display: none;
   }
 }
+
+/* Novel Reader Mode */
+.novel-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  display: flex;
+  flex-direction: column;
+  background: #1b1712;
+  color: #e8dcc6;
+}
+.novel-overlay.paper { background: #f4ecd8; color: #3b2f22; }
+.novel-overlay.dark { background: #0d0f14; color: #cfd6e2; }
+.novel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+}
+.novel-title {
+  flex: 1;
+  text-align: center;
+  font-weight: 600;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.novel-controls { display: flex; gap: 6px; }
+.novel-scroll {
+  flex: 1;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.novel-page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 28px 22px 80px;
+  font-family: 'Georgia', 'Times New Roman', 'Noto Serif', serif;
+  font-size: var(--novel-fs, 19px);
+  line-height: 1.85;
+  text-align: justify;
+}
+.novel-page p { margin: 0 0 1.05em; text-indent: 1.6em; }
+.novel-page h1, .novel-page h2, .novel-page h3 { text-align: center; text-indent: 0; margin: 1.4em 0 0.8em; }
+.novel-chapter-sep {
+  text-align: center;
+  margin: 2.2em 0;
+  opacity: 0.55;
+  letter-spacing: 0.6em;
+}
+.novel-progress { height: 3px; background: rgba(128, 128, 128, 0.2); }
+.novel-progress span { display: block; height: 100%; width: 0; background: #c9a66b; transition: width 0.1s; }

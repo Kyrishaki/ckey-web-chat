@@ -229,6 +229,16 @@
     messagesViewport: $('messagesViewport'),
     messagesInner: $('messagesInner'),
     scrollLatestTopBtn: $('scrollLatestTopBtn'),
+    topReaderBtn: $('topReaderBtn'),
+    novelOverlay: $('novelOverlay'),
+    novelCloseBtn: $('novelCloseBtn'),
+    novelTitle: $('novelTitle'),
+    novelFontDown: $('novelFontDown'),
+    novelFontUp: $('novelFontUp'),
+    novelThemeBtn: $('novelThemeBtn'),
+    novelScroll: $('novelScroll'),
+    novelPage: $('novelPage'),
+    novelProgressBar: $('novelProgressBar'),
     scrollBottomBtn: $('scrollBottomBtn'),
     setupBanner: $('setupBanner'),
     bannerSetupBtn: $('bannerSetupBtn'),
@@ -2861,7 +2871,7 @@
     const msgRect = latestNode.getBoundingClientRect();
     const isTopAboveView = msgRect.top < vpRect.top - 24;
     const isScrollable = el.messagesViewport.scrollHeight > el.messagesViewport.clientHeight + 60;
-    el.scrollLatestTopBtn.hidden = !(isTopAboveView || isScrollable);
+    el.scrollLatestTopBtn.hidden = !(isTopAboveView || isScrollable) || el.messagesViewport.scrollTop < 10;
   }
 
   function getLatestMessageNode() {
@@ -2872,8 +2882,16 @@
   }
 
   function scrollToLatestMessageTop() {
-    const target = getLatestMessageNode();
-    if (!target) return;
+    // Step upward: first press jumps to top of latest message, each further press jumps to top of the previous message
+    const nodes = Array.from(el.messagesInner.querySelectorAll('.msg'));
+    if (nodes.length === 0) return;
+    const vpTop = el.messagesViewport.getBoundingClientRect().top;
+    let target = null;
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const top = nodes[i].getBoundingClientRect().top;
+      if (top < vpTop - 8) { target = nodes[i]; break; }
+    }
+    if (!target) target = nodes[0];
     target.scrollIntoView({ behavior: 'smooth', block: 'start' });
     target.classList.remove('pin-flash');
     void target.offsetWidth;
@@ -3904,6 +3922,56 @@
     el.scrollBottomBtn.addEventListener('click', () => scrollMessagesToBottom(true));
     el.scrollLatestTopBtn.addEventListener('click', scrollToLatestMessageTop);
 
+    // Novel reader mode
+    const novelThemes = ['', 'paper', 'dark'];
+    const applyNovelPrefs = () => {
+      el.novelPage.style.setProperty('--novel-fs', `${settings.novelFontSize || 19}px`);
+      el.novelOverlay.classList.remove('paper', 'dark');
+      if (settings.novelTheme) el.novelOverlay.classList.add(settings.novelTheme);
+    };
+    const openNovelReader = () => {
+      const chat = getActiveChat();
+      if (!chat || !chat.messages.length) { showToast('Chưa có nội dung để đọc'); return; }
+      const parts = chat.messages
+        .filter((m) => m.role === 'assistant' && !m.error && !m.isPlotConfirm && m.content)
+        .map((m) => extractThinkTags(m.content, m.reasoning).content.trim())
+        .filter(Boolean);
+      if (!parts.length) { showToast('Chưa có đoạn truyện nào'); return; }
+      el.novelTitle.textContent = chat.title || 'Đọc truyện';
+      el.novelPage.innerHTML = parts
+        .map((p) => `<section>${renderMarkdown(p)}</section>`)
+        .join('<div class="novel-chapter-sep">❦ ❦ ❦</div>');
+      applyCharacterHighlights(el.novelPage);
+      applyNovelPrefs();
+      el.novelOverlay.hidden = false;
+      const saved = Number(chat._novelScroll) || 0;
+      requestAnimationFrame(() => { el.novelScroll.scrollTop = saved; });
+    };
+    el.topReaderBtn.addEventListener('click', openNovelReader);
+    el.novelCloseBtn.addEventListener('click', () => {
+      const chat = getActiveChat();
+      if (chat) { chat._novelScroll = el.novelScroll.scrollTop; saveJSON(STORAGE_KEYS.chats, chats); }
+      el.novelOverlay.hidden = true;
+    });
+    el.novelFontUp.addEventListener('click', () => {
+      settings.novelFontSize = Math.min(30, (settings.novelFontSize || 19) + 1);
+      saveJSON(STORAGE_KEYS.settings, settings); applyNovelPrefs();
+    });
+    el.novelFontDown.addEventListener('click', () => {
+      settings.novelFontSize = Math.max(14, (settings.novelFontSize || 19) - 1);
+      saveJSON(STORAGE_KEYS.settings, settings); applyNovelPrefs();
+    });
+    el.novelThemeBtn.addEventListener('click', () => {
+      const i = novelThemes.indexOf(settings.novelTheme || '');
+      settings.novelTheme = novelThemes[(i + 1) % novelThemes.length];
+      saveJSON(STORAGE_KEYS.settings, settings); applyNovelPrefs();
+    });
+    el.novelScroll.addEventListener('scroll', () => {
+      const s = el.novelScroll;
+      const pct = s.scrollHeight > s.clientHeight ? (s.scrollTop / (s.scrollHeight - s.clientHeight)) * 100 : 100;
+      el.novelProgressBar.style.width = `${pct}%`;
+    }, { passive: true });
+
     // Close modals
     document.querySelectorAll('[data-close-modal]').forEach((btn) => {
       btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
@@ -3920,6 +3988,7 @@
         closeModal('balanceModal');
         closeModal('securityModal');
         closeModal('pinsModal');
+        if (!el.novelOverlay.hidden) el.novelCloseBtn.click();
         hideHlContextMenu();
         closeSidebarMobile();
       }
