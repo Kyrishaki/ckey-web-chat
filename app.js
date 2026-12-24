@@ -236,6 +236,8 @@
     novelFontDown: $('novelFontDown'),
     novelFontUp: $('novelFontUp'),
     novelThemeBtn: $('novelThemeBtn'),
+    novelTocBtn: $('novelTocBtn'),
+    novelTocPanel: $('novelTocPanel'),
     novelScroll: $('novelScroll'),
     novelPage: $('novelPage'),
     novelProgressBar: $('novelProgressBar'),
@@ -283,6 +285,7 @@
     pinsScopeChips: $('pinsScopeChips'),
     pinsTagFilterChips: $('pinsTagFilterChips'),
     pinsList: $('pinsList'),
+    tocList: $('tocList'),
     pinReaderBox: $('pinReaderBox'),
     pinReaderTitle: $('pinReaderTitle'),
     pinReaderContent: $('pinReaderContent'),
@@ -2395,6 +2398,7 @@
       b.classList.toggle('active', b.dataset.pinsTab === tab);
     });
     $('pinsTabPins').hidden = tab !== 'pins';
+    $('pinsTabToc').hidden = tab !== 'toc';
     $('pinsTabChars').hidden = tab !== 'chars';
     if (tab === 'pins') {
       el.pinReaderBox.hidden = true;
@@ -2403,9 +2407,100 @@
       if (el.pinsTagFilterChips) el.pinsTagFilterChips.hidden = false;
       renderPinsTagFilters();
       renderPinsList();
+    } else if (tab === 'toc') {
+      renderStoryTocList();
     } else {
       renderQuickCharsTab();
     }
+  }
+
+  function extractHeadingsFromMarkdown(content) {
+    const lines = String(content || '').replace(/\r\n/g, '\n').split('\n');
+    const found = [];
+    let inFence = false;
+    const chapterRe = /^(?:\*\*)?((?:chương|phần|hồi|cảnh|ngoại truyện|mở đầu|kết thúc|epilogue|prologue|chapter|part)\b[^\n*]{0,70})(?:\*\*)?$/i;
+
+    for (const raw of lines) {
+      const t = raw.trim();
+      if (t.startsWith('```')) { inFence = !inFence; continue; }
+      if (inFence || !t) continue;
+      const h = t.match(/^(#{1,4})\s+(.+)$/);
+      if (h) {
+        const title = h[2].replace(/[*_`]/g, '').trim();
+        if (title) found.push({ level: Math.min(3, h[1].length), title, isMdHeading: true });
+        continue;
+      }
+      const ch = t.match(chapterRe);
+      if (ch) {
+        const title = ch[1].replace(/[*_`]/g, '').trim();
+        if (title) found.push({ level: 1, title, isMdHeading: false });
+      }
+    }
+    return found;
+  }
+
+  function renderStoryTocList() {
+    if (!el.tocList) return;
+    const chat = getActiveChat();
+    el.tocList.innerHTML = '';
+    const aiMsgs = (chat?.messages || []).filter(
+      (m) => m.role === 'assistant' && !m.pending && !m.error && !m.isPlotConfirm && m.content
+    );
+    if (aiMsgs.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'chat-list-empty';
+      empty.textContent = 'Chưa có mẩu truyện nào trong hội thoại này để tạo mục lục.';
+      el.tocList.appendChild(empty);
+      return;
+    }
+
+    aiMsgs.forEach((msg, idx) => {
+      const { content } = extractThinkTags(msg.content, msg.reasoning);
+      const headings = extractHeadingsFromMarkdown(content);
+      const items = headings.length > 0
+        ? headings
+        : [{ level: 1, title: msg.pinnedTitle || makePinTitleFromContent(content), isMdHeading: false }];
+
+      items.forEach((h, hIdx) => {
+        const row = document.createElement('div');
+        row.className = `toc-item lvl-${h.level}`;
+
+        const main = document.createElement('div');
+        main.className = 'toc-item-main';
+        const title = document.createElement('div');
+        title.className = 'toc-item-title';
+        title.textContent = h.title;
+        const meta = document.createElement('div');
+        meta.className = 'toc-item-meta';
+        meta.textContent = `Đoạn #${idx + 1}${msg.pinned ? ' · 📌 Đã ghim' : ''}`;
+        main.append(title, meta);
+
+        const readBtn = makeActionBtn('📖', (e) => {
+          e.stopPropagation();
+          closeModal('pinsModal');
+          window.openNovelReaderForMessage?.(msg);
+        });
+        readBtn.title = 'Đọc tập trung đoạn này';
+
+        row.append(main, readBtn);
+        row.addEventListener('click', () => {
+          closeModal('pinsModal');
+          const msgNode = el.messagesInner.querySelector(`[data-msg-id="${msg.id}"]`);
+          if (!msgNode) return;
+          let scrollTarget = msgNode;
+          if (h.isMdHeading) {
+            const hs = msgNode.querySelectorAll('.md h1, .md h2, .md h3, .md h4');
+            const matched = Array.from(hs).find((n) => n.textContent.trim() === h.title) || hs[hIdx];
+            if (matched) scrollTarget = matched;
+          }
+          scrollTarget.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          msgNode.classList.remove('pin-flash');
+          void msgNode.offsetWidth;
+          msgNode.classList.add('pin-flash');
+        });
+        el.tocList.appendChild(row);
+      });
+    });
   }
 
   function renderPinsList() {
@@ -3950,6 +4045,22 @@
       el.novelPage.innerHTML = renderMarkdown(content);
       applyCharacterHighlights(el.novelPage);
       applyNovelPrefs();
+      // Build in-reader TOC for this story message
+      el.novelTocPanel.hidden = true;
+      el.novelTocPanel.innerHTML = '';
+      const headings = Array.from(el.novelPage.querySelectorAll('h1, h2, h3, h4'));
+      el.novelTocBtn.hidden = headings.length === 0;
+      headings.forEach((h) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'novel-toc-link';
+        b.textContent = h.textContent.trim();
+        b.addEventListener('click', () => {
+          el.novelTocPanel.hidden = true;
+          h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+        el.novelTocPanel.appendChild(b);
+      });
       el.novelOverlay.hidden = false;
       requestAnimationFrame(() => {
         el.novelScroll.scrollTop = Number(msg._novelScroll) || 0;
@@ -3985,6 +4096,9 @@
       const i = novelThemes.indexOf(settings.novelTheme || '');
       settings.novelTheme = novelThemes[(i + 1) % novelThemes.length];
       saveJSON(STORAGE_KEYS.settings, settings); applyNovelPrefs();
+    });
+    el.novelTocBtn.addEventListener('click', () => {
+      el.novelTocPanel.hidden = !el.novelTocPanel.hidden;
     });
     el.novelScroll.addEventListener('scroll', () => {
       const s = el.novelScroll;

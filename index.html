@@ -606,8 +606,9 @@
         </button>
       </div>
       <div class="modal-body modal-body-flex">
-        <div class="modal-tabs" role="tablist">
+        <div class="modal-tabs modal-tabs-3" role="tablist">
           <button type="button" class="tab-btn active" data-pins-tab="pins" role="tab">Đã ghim</button>
+          <button type="button" class="tab-btn" data-pins-tab="toc" role="tab">Mục lục</button>
           <button type="button" class="tab-btn" data-pins-tab="chars" role="tab">Nhân vật</button>
         </div>
 
@@ -626,6 +627,11 @@
             </div>
             <div class="pin-reader-content md" id="pinReaderContent"></div>
           </div>
+        </div>
+
+        <!-- Tab: Story Outline / Table of Contents -->
+        <div class="tab-panel pins-panel" id="pinsTabToc" hidden>
+          <div class="toc-list" id="tocList"></div>
         </div>
 
         <!-- Tab: Highlighted Characters (Quick Control) -->
@@ -675,11 +681,13 @@
       <button class="btn btn-secondary btn-sm" id="novelCloseBtn" type="button">← Thoát</button>
       <span class="novel-title" id="novelTitle">Đọc truyện</span>
       <div class="novel-controls">
+        <button class="btn btn-secondary btn-sm" id="novelTocBtn" type="button">Mục lục</button>
         <button class="btn btn-secondary btn-sm" id="novelFontDown" type="button">A-</button>
         <button class="btn btn-secondary btn-sm" id="novelFontUp" type="button">A+</button>
         <button class="btn btn-secondary btn-sm" id="novelThemeBtn" type="button">Nền</button>
       </div>
     </div>
+    <div class="novel-toc-panel" id="novelTocPanel" hidden></div>
     <div class="novel-scroll" id="novelScroll">
       <article class="novel-page" id="novelPage"></article>
     </div>
